@@ -65,13 +65,14 @@ std::array<u8, 48_KB> Liverpool::ConstantEngine::constants_heap;
 // past 256 spins of one wait, each further spin gives the rest of the time slice to another ready
 // thread first (std::this_thread::yield; on Windows SwitchToThread, which returns at once when
 // none is waiting).
-static void D1WaitSpin(Vulkan::D1DrawPerf::WaitSpin& spin) {
+static void D1WaitSpin(Vulkan::D1DrawPerf::WaitSpin& spin, Vulkan::D1DrawPerf::WaitKind kind) {
     using namespace Vulkan::D1DrawPerf;
     Count(Counter::WaitSpins);
     if (spin.Spin(WaitYieldEnabled())) {
         Count(Counter::WaitYields);
         std::this_thread::yield();
     }
+    NoteWait(kind, spin.Spins());
 }
 
 static std::span<const u32> NextPacket(std::span<const u32> span, size_t offset) {
@@ -118,7 +119,10 @@ void Liverpool::ProcessCeQueue() {
         }
         task = ce_submits.front();
     }
-    task.resume();
+    {
+        Vulkan::D1DrawPerf::ResumeTimer d1_resume;
+        task.resume();
+    }
     if (task.done()) {
         task.destroy();
         std::scoped_lock lock{queue.m_access};
@@ -146,16 +150,19 @@ void Liverpool::ProcessCommands() {
 void Liverpool::Process(std::stop_token stoken) {
     Common::SetCurrentThreadName("shadPS4:GpuCommandProcessor");
     gpu_id = std::this_thread::get_id();
+    Vulkan::D1DrawPerf::MarkGpuThread();
 #ifdef __linux__
     gpu_tid = gettid();
 #endif
 
     while (!stoken.stop_requested()) {
+        const auto d1_idle = Vulkan::D1DrawPerf::IdleBegin();
         {
             std::unique_lock lk{submit_mutex};
             Common::CondvarWait(submit_cv, lk, stoken,
                                 [this] { return num_commands || num_submits || submit_done; });
         }
+        Vulkan::D1DrawPerf::IdleEnd(d1_idle, num_submits + num_commands);
         if (stoken.stop_requested()) {
             break;
         }
@@ -180,7 +187,10 @@ void Liverpool::Process(std::stop_token stoken) {
                 }
                 task = queue.submits.front();
             }
-            task.resume();
+            {
+                Vulkan::D1DrawPerf::ResumeTimer d1_resume;
+                task.resume();
+            }
 
             if (task.done()) {
                 task.destroy();
@@ -255,7 +265,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
             Vulkan::D1DrawPerf::WaitSpin d1_spin;
             while (cblock.ce_count >= cblock.de_count &&
                    (cblock.ce_count - cblock.de_count) >= diff) {
-                D1WaitSpin(d1_spin);
+                D1WaitSpin(d1_spin, Vulkan::D1DrawPerf::WaitKind::CeDe);
                 YIELD_CE();
             }
             break;
@@ -296,11 +306,10 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
     FIBER_EXIT;
 }
 
-
-// D1 diagnostics: with D1_TRACE_COVER=<n>, log (once per guest address) the command-buffer word that
-// sets the screen scissor's right edge (PA_SC_SCREEN_SCISSOR_BR, 0xA00D) to n or viewport 0's x
-// scale (PA_CL_VPORT_XSCALE, 0xA10F) to n/2: a CPU write watch on that address then names the game
-// code that computed it (d1reimagined-source notes/ps4-56578-resolution-2026-11-03.md).
+// D1 diagnostics: with D1_TRACE_COVER=<n>, log (once per guest address) the command-buffer word
+// that sets the screen scissor's right edge (PA_SC_SCREEN_SCISSOR_BR, 0xA00D) to n or viewport 0's
+// x scale (PA_CL_VPORT_XSCALE, 0xA10F) to n/2: a CPU write watch on that address then names the
+// game code that computed it (d1reimagined-source notes/ps4-56578-resolution-2026-11-03.md).
 static void D1TraceCoverPacket(u32 reg_addr, const u32* payload, u32 words) {
     static const u32 n = [] {
         const char* v = std::getenv("D1_TRACE_COVER");
@@ -315,7 +324,8 @@ static void D1TraceCoverPacket(u32 reg_addr, const u32* payload, u32 words) {
         const u32 reg = reg_addr + i;
         const u32 v = payload[i];
         const bool scissor = reg == 0xA00D && (v & 0xFFFF) == n;
-        const bool xscale = reg == 0xA10F && std::bit_cast<float>(v) == static_cast<float>(n) / 2.0f;
+        const bool xscale =
+            reg == 0xA10F && std::bit_cast<float>(v) == static_cast<float>(n) / 2.0f;
         if (!scissor && !xscale) {
             continue;
         }
@@ -886,7 +896,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                 } else {
                     Vulkan::D1DrawPerf::WaitSpin d1_spin;
                     while (!mem_semaphore->Signaled()) {
-                        D1WaitSpin(d1_spin);
+                        D1WaitSpin(d1_spin, Vulkan::D1DrawPerf::WaitKind::Sema);
                         YIELD_GFX();
                     }
                     mem_semaphore->Decrement();
@@ -904,7 +914,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                 const PM4CmdRewind* rewind = reinterpret_cast<const PM4CmdRewind*>(header);
                 Vulkan::D1DrawPerf::WaitSpin d1_spin;
                 while (!rewind->Valid()) {
-                    D1WaitSpin(d1_spin);
+                    D1WaitSpin(d1_spin, Vulkan::D1DrawPerf::WaitKind::Rewind);
                     YIELD_GFX();
                 }
                 break;
@@ -919,19 +929,20 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                 const u64* wait_addr = wait_reg_mem->Address<u64*>();
                 if (vo_port->IsVoLabel(wait_addr) &&
                     num_submits == mapped_queues[GfxQueueId].submits.size()) {
+                    Vulkan::D1DrawPerf::SplitScope d1_volabel{
+                        Vulkan::D1DrawPerf::SplitCat::VoLabel};
                     vo_port->WaitVoLabel([&] { return wait_reg_mem->Test(regs.reg_array); });
                     break;
                 }
                 Vulkan::D1DrawPerf::WaitSpin d1_spin;
                 while (!wait_reg_mem->Test(regs.reg_array)) {
-                    D1WaitSpin(d1_spin);
+                    D1WaitSpin(d1_spin, Vulkan::D1DrawPerf::WaitKind::RegMem);
                     YIELD_GFX();
                 }
                 break;
             }
             case PM4ItOpcode::IndirectBuffer: {
                 const auto* indirect_buffer = reinterpret_cast<const PM4CmdIndirectBuffer*>(header);
-                Vulkan::D1DrawPerf::Count(Vulkan::D1DrawPerf::Counter::GuestCommandBuffers);
                 if (indirect_buffer->chain) {
                     // A chained buffer replaces the current one: the CP never comes back to the
                     // rest of this buffer, which in reused segments still holds old commands.
@@ -939,6 +950,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                     base_addr = reinterpret_cast<uintptr_t>(dcb.data());
                     continue;
                 }
+                Vulkan::D1DrawPerf::Count(Vulkan::D1DrawPerf::Counter::GuestCommandBuffers);
                 auto task = ProcessGraphics(
                     {indirect_buffer->Address<const u32>(), indirect_buffer->ib_size});
                 SCOPE_EXIT {
@@ -957,7 +969,11 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                 break;
             }
             case PM4ItOpcode::WaitOnCeCounter: {
+                Vulkan::D1DrawPerf::WaitSpin d1_spin;
                 while (cblock.ce_count <= cblock.de_count) {
+                    d1_spin.Spin(false);
+                    Vulkan::D1DrawPerf::NoteWait(Vulkan::D1DrawPerf::WaitKind::CeOnce,
+                                                 d1_spin.Spins());
                     YIELD_GFX();
                 }
                 break;
@@ -1182,7 +1198,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             const PM4CmdRewind* rewind = reinterpret_cast<const PM4CmdRewind*>(header);
             Vulkan::D1DrawPerf::WaitSpin d1_spin;
             while (!rewind->Valid()) {
-                D1WaitSpin(d1_spin);
+                D1WaitSpin(d1_spin, Vulkan::D1DrawPerf::WaitKind::Rewind);
                 YIELD_ASC(vqid);
             }
             break;
@@ -1275,7 +1291,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             } else {
                 Vulkan::D1DrawPerf::WaitSpin d1_spin;
                 while (!mem_semaphore->Signaled()) {
-                    D1WaitSpin(d1_spin);
+                    D1WaitSpin(d1_spin, Vulkan::D1DrawPerf::WaitKind::Sema);
                     YIELD_ASC(vqid);
                 }
                 mem_semaphore->Decrement();
@@ -1287,7 +1303,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             ASSERT(wait_reg_mem->engine.Value() == PM4CmdWaitRegMem::Engine::Me);
             Vulkan::D1DrawPerf::WaitSpin d1_spin;
             while (!wait_reg_mem->Test(regs.reg_array)) {
-                D1WaitSpin(d1_spin);
+                D1WaitSpin(d1_spin, Vulkan::D1DrawPerf::WaitKind::RegMem);
                 YIELD_ASC(vqid);
             }
             break;
@@ -1376,8 +1392,8 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
         std::tie(dcb, ccb) = CopyCmdBuffers(dcb, ccb);
     }
 
-    Vulkan::D1DrawPerf::Count(Vulkan::D1DrawPerf::Counter::GuestSubmits);
     auto task = ProcessGraphics(dcb);
+    Vulkan::D1DrawPerf::Count(Vulkan::D1DrawPerf::Counter::GuestSubmits);
     {
         std::scoped_lock lock{submit_mutex, queue.m_access};
         if (!ccb.empty()) {

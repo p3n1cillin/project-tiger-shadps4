@@ -420,24 +420,30 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset) {
     }
 
     PrepareRenderState(pipeline);
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::RenderState);
     if (!BindResources(pipeline)) {
         return;
     }
     d1_timer.Mark(D1DrawPerf::Phase::Resources);
     const auto state = BeginRendering(pipeline);
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::BeginRendering);
 
     BindVertexBuffers(pipeline);
     if (is_indexed) {
         BindIndexBuffer(index_offset);
     }
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::VertexBuffers);
 
     if (needs_barrier) {
         runtime.FlushBarriers();
     }
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::Barriers);
 
     pipeline->BindResources(set_writes, push_data);
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::Push);
     UpdateDynamicState(pipeline, is_indexed);
     scheduler.BeginRendering(state);
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::DynamicState);
 
     const auto& vs_info = pipeline->GetStage(Shader::SwStage::Vertex);
     const auto& fetch_shader = pipeline->GetFetchShader();
@@ -485,16 +491,19 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     }
 
     PrepareRenderState(pipeline);
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::RenderState);
     if (!BindResources(pipeline)) {
         return;
     }
     d1_timer.Mark(D1DrawPerf::Phase::Resources);
     const auto state = BeginRendering(pipeline);
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::BeginRendering);
 
     BindVertexBuffers(pipeline);
     if (is_indexed) {
         BindIndexBuffer(0, true);
     }
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::VertexBuffers);
 
     const auto size = stride * max_count;
     const auto [buffer, base] = buffer_cache.ObtainBuffer(arg_address + offset, size);
@@ -513,10 +522,13 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     if (needs_barrier) {
         runtime.FlushBarriers();
     }
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::Barriers);
 
     pipeline->BindResources(set_writes, push_data);
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::Push);
     UpdateDynamicState(pipeline, is_indexed);
     scheduler.BeginRendering(state);
+    D1DrawPerf::SubMark(D1DrawPerf::Sub::DynamicState);
 
     const auto cmdbuf = scheduler.CommandBuffer();
     BindGraphicsPipeline(pipeline);
@@ -548,10 +560,10 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     ResetBindings(false);
 }
 
-
 // D1 diagnostics: D1_TRACE_COVER=<n> logs (error level, once per distinct value) every viewport or
 // scissor whose right edge is n and every compute dispatch n threads wide: which pass stops at n
-// when the game renders wider (the render-size work, d1reimagined-source notes/ps4-56578-resolution).
+// when the game renders wider (the render-size work, d1reimagined-source
+// notes/ps4-56578-resolution).
 static u32 D1TraceCover() {
     static const u32 n = [] {
         const char* v = std::getenv("D1_TRACE_COVER");
@@ -603,10 +615,10 @@ void Rasterizer::DispatchDirect() {
         const u32 wide = cs_program.dim_x * cs_program.num_thread_x.full;
         const u64 shader = reinterpret_cast<u64>(cs_program.Address<u8*>());
         if (wide == n && D1CoverFirst(shader ^ (u64(wide) << 48))) {
-            LOG_ERROR(Render_Vulkan, "D1 cover {}: dispatch {}x{}x{} groups of {}x{}x{} shader {:#x}", n,
-                      cs_program.dim_x, cs_program.dim_y, cs_program.dim_z,
-                      cs_program.num_thread_x.full, cs_program.num_thread_y.full,
-                      cs_program.num_thread_z.full, shader);
+            LOG_ERROR(
+                Render_Vulkan, "D1 cover {}: dispatch {}x{}x{} groups of {}x{}x{} shader {:#x}", n,
+                cs_program.dim_x, cs_program.dim_y, cs_program.dim_z, cs_program.num_thread_x.full,
+                cs_program.num_thread_y.full, cs_program.num_thread_z.full, shader);
         }
     }
     cmdbuf.dispatch(cs_program.dim_x, cs_program.dim_y, cs_program.dim_z);
@@ -674,10 +686,12 @@ u64 Rasterizer::Flush() {
 }
 
 void Rasterizer::Finish() {
+    D1DrawPerf::SplitScope d1_split{D1DrawPerf::SplitCat::Finish};
     scheduler.Finish();
 }
 
 void Rasterizer::OnSubmit() {
+    D1DrawPerf::SplitScope d1_split{D1DrawPerf::SplitCat::OnSubmit};
     buffer_cache.TickFrame();
     texture_cache.ProcessDownloadImages();
     texture_cache.RunGarbageCollector();
@@ -685,6 +699,7 @@ void Rasterizer::OnSubmit() {
 }
 
 void Rasterizer::OnFence() {
+    D1DrawPerf::SplitScope d1_split{D1DrawPerf::SplitCat::Fence};
     texture_cache.ProcessDownloadImages();
 }
 
@@ -804,7 +819,9 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
         set_writes.resize(set_writes.size() + stage->buffers.size() + stage->images.size() +
                           stage->samplers.size());
         BindBuffers(*stage, binding, push_data);
+        D1DrawPerf::SubMark(D1DrawPerf::Sub::Buffers);
         PrepareTextures(*stage, binding, num_images);
+        D1DrawPerf::SubMark(D1DrawPerf::Sub::Textures);
         uses_dma |= stage->uses_dma;
     }
     BindTextures(num_images);
@@ -1324,6 +1341,7 @@ void Rasterizer::PrepareTextures(const Shader::Info& stage, Shader::Backend::Bin
         .num_set_writes = static_cast<u32>(stage.images.size()),
     });
     set_write_index += stage_writes.num_set_writes;
+    D1DumpPoll();
 
     // To emulate storing to explicit mip levels, build a descriptor array with each mip level.
     const auto write_image_descriptor = [&](u32 image_idx, u32 array_size, bool is_storage) {
@@ -1340,14 +1358,14 @@ void Rasterizer::PrepareTextures(const Shader::Info& stage, Shader::Backend::Bin
     for (u32 image_idx = 0; image_idx < stage.images.size(); ++image_idx) {
         const auto& image_desc = stage.images[image_idx];
         const auto tsharp = image_desc.GetSharp(stage);
-        if (const auto meta = texture_cache.IsMeta(tsharp.Address())) {
+        if (const auto meta = texture_cache.GetMetaInfo(tsharp.Address())) {
             // D1: say WHICH metadata and how it is read, once per address.
             static std::unordered_set<VAddr> d1_meta_seen;
             if (d1_meta_seen.insert(tsharp.Address()).second && d1_meta_seen.size() < 64) {
                 LOG_WARNING(Render_Vulkan,
                             "Unexpected metadata read by a shader (texture): meta {} @ {:#x} as "
                             "{}x{} type {} fmt {}/{}",
-                            static_cast<u32>(*meta), tsharp.Address(), tsharp.width + 1,
+                            static_cast<u32>(meta->type), tsharp.Address(), tsharp.width + 1,
                             tsharp.height + 1, static_cast<u32>(tsharp.GetType()),
                             static_cast<u32>(tsharp.GetDataFmt()),
                             static_cast<u32>(tsharp.GetNumberFmt()));
@@ -1875,7 +1893,9 @@ bool Rasterizer::InvalidateMemory(VAddr addr, u64 size, bool assume_locks) {
         // Not GPU mapped memory, can skip invalidation logic entirely.
         return false;
     }
+    D1DrawPerf::FaultTimer d1_fault;
     buffer_cache.InvalidateMemory(addr, size, assume_locks);
+    d1_fault.BufferDone();
     texture_cache.InvalidateMemory(addr, size);
     return true;
 }
@@ -2030,14 +2050,15 @@ void Rasterizer::UpdateViewportScissorState() const {
             const u32 vp_right = static_cast<u32>(viewport.x + viewport.width + 0.5f);
             const u32 sc_right = static_cast<u32>(vp_scsr.bottom_right_x);
             if ((vp_right == n || sc_right == n) &&
-                D1CoverFirst((u64(vp_right) << 32) ^ (u64(sc_right) << 16) ^ u64(vp_scsr.bottom_right_y) ^
-                             (u64(1) << 63))) {
+                D1CoverFirst((u64(vp_right) << 32) ^ (u64(sc_right) << 16) ^
+                             u64(vp_scsr.bottom_right_y) ^ (u64(1) << 63))) {
                 LOG_ERROR(Render_Vulkan,
-                          "D1 cover {}: viewport x {} w {} y {} h {}, scissor {},{} - {},{} (screen {}, window {}, generic {})",
-                          n, viewport.x, viewport.width, viewport.y, viewport.height, vp_scsr.top_left_x,
-                          vp_scsr.top_left_y, vp_scsr.bottom_right_x, vp_scsr.bottom_right_y,
-                          regs.screen_scissor.bottom_right_x, regs.window_scissor.bottom_right_x,
-                          regs.generic_scissor.bottom_right_x);
+                          "D1 cover {}: viewport x {} w {} y {} h {}, scissor {},{} - {},{} "
+                          "(screen {}, window {}, generic {})",
+                          n, viewport.x, viewport.width, viewport.y, viewport.height,
+                          vp_scsr.top_left_x, vp_scsr.top_left_y, vp_scsr.bottom_right_x,
+                          vp_scsr.bottom_right_y, regs.screen_scissor.bottom_right_x,
+                          regs.window_scissor.bottom_right_x, regs.generic_scissor.bottom_right_x);
             }
         }
     }

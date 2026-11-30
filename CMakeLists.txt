@@ -1094,6 +1094,8 @@ if (ARCHITECTURE STREQUAL "x86_64")
              src/core/cpu_patches.cpp
              src/core/d1_frame_rate.cpp
              src/core/d1_frame_rate.h
+            src/core/d1_qol.cpp
+            src/core/d1_qol.h
              src/core/d1_video.cpp
              src/core/d1_video.h
              src/core/d1_video_config.h
@@ -1104,6 +1106,8 @@ if (ARCHITECTURE STREQUAL "x86_64")
              src/core/d1_native_mouse.h
              src/core/d1_stability.cpp
              src/core/d1_stability.h
+             src/core/d1_thread_cpu.cpp
+             src/core/d1_thread_cpu.h
              src/core/cpu_patches.h
              ${FIBER_LIB})
 endif()
