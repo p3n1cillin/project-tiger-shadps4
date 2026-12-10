@@ -6,6 +6,7 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include "common/assert.h"
+#include "common/d1_trace.h"
 #include "common/debug.h"
 #include "common/logging/log.h"
 #include "common/singleton.h"
@@ -647,6 +648,7 @@ int PS4_SYSV_ABI sceKernelDeleteEqueue(OrbisKernelEqueue eq) {
 int PS4_SYSV_ABI sceKernelWaitEqueue(OrbisKernelEqueue eq, OrbisKernelEvent* ev, int num, int* out,
                                      OrbisKernelUseconds* timo) {
     HLE_TRACE;
+    D1Trace::Scope d1_trace{"wait_equeue"};
     if (num < 1) {
         if (out != nullptr) {
             *out = 0;
