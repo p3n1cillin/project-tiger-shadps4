@@ -1257,6 +1257,7 @@ s32 PS4_SYSV_ABI posix_stat(const char* path, OrbisKernelStat* sb) {
             return -1;
         }
         if (fst.inode == 0) {
+            LOG_ERROR(Kernel_Fs, "stat: no host inode for {}, returning EIO", path);
             *__Error() = POSIX_EIO;
             return -1;
         }
@@ -1418,6 +1419,8 @@ s32 PS4_SYSV_ABI fstat(s32 fd, OrbisKernelStat* sb) {
             file->handle->Stat(fst);
         }
         if (fst.inode == 0) {
+            LOG_ERROR(Kernel_Fs, "fstat: no host inode for fd = {}, path = {}, returning EIO", fd,
+                      file->m_guest_name);
             *__Error() = POSIX_EIO;
             return -1;
         }
