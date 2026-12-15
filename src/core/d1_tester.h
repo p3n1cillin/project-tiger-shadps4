@@ -97,7 +97,15 @@ inline bool IsLocalItemsUrl(std::string_view url) {
         while (digits < rest.size() && rest[digits] >= '0' && rest[digits] <= '9') {
             ++digits;
         }
-        if (digits == 0 || digits > 5) {
+        // A port of 1 to 65535 without leading zeros.
+        if (digits == 0 || digits > 5 || rest[0] == '0') {
+            return false;
+        }
+        int port = 0;
+        for (size_t i = 0; i < digits; ++i) {
+            port = port * 10 + (rest[i] - '0');
+        }
+        if (port < 1 || port > 65535) {
             return false;
         }
         return digits == rest.size() || rest[digits] == '/' || rest[digits] == '?' ||

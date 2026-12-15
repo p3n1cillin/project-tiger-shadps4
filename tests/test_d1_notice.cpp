@@ -52,6 +52,17 @@ static void TestParse() {
     CHECK(Parse("v1\n0\n").status == ParseStatus::Invalid);
     CHECK(Parse("v1\n0\nhi\nsecond line\n").status == ParseStatus::Invalid);
     CHECK(Parse("v1\n0\nhi\n\n\n").status == ParseStatus::Ok);
+    // One leading byte order mark is tolerated; a BOM-only file is absent; two are invalid.
+    CHECK(Parse("\xEF\xBB\xBF"
+                "v1\n0\nhi\n")
+              .status == ParseStatus::Ok);
+    CHECK(Parse("\xEF\xBB\xBF").status == ParseStatus::Absent);
+    CHECK(Parse("\xEF\xBB\xBF\xEF\xBB\xBF"
+                "v1\n0\nhi\n")
+              .status == ParseStatus::Invalid);
+    // A message of only spaces is invalid.
+    CHECK(Parse("v1\n0\n    \n").status == ParseStatus::Invalid);
+    CHECK(Parse("v1\n0\n a \n").status == ParseStatus::Ok);
     // UTF-8 is fine; the file as a whole is capped.
     CHECK(Parse("v1\n0\ncaf\xC3\xA9\n").status == ParseStatus::Ok);
     CHECK(Parse("v1\n0\nhi\n" + std::string(600, '\n')).status == ParseStatus::Invalid);
@@ -188,8 +199,47 @@ static void TestTrackerEdges() {
     CHECK(!u.show && u.log_invalid);
 }
 
+static void TestDebounce() {
+    const std::optional<std::string> good = std::string("v1\n0\nhi\n");
+    const std::optional<std::string> bad = std::string("v1\nxx\nhi\n");
+    const std::optional<std::string> empty = std::string("");
+    const std::optional<std::string> missing;
+    Debounce d;
+    CHECK(d.Accept(good));
+    CHECK(!d.Accept(missing)); // one missing read is held back
+    CHECK(d.Accept(good));     // and the count restarts
+    CHECK(!d.Accept(bad));     // one invalid read is held back too
+    CHECK(d.Accept(good));
+    CHECK(!d.Accept(bad));
+    CHECK(d.Accept(bad)); // two in a row are published
+    CHECK(d.Accept(missing));
+    CHECK(d.Accept(good));
+    CHECK(d.Accept(empty)); // an emptied file is not held back
+    CHECK(d.Accept(empty));
+}
+
+static void TestTrackerCaching() {
+    using Sv = std::optional<std::string_view>;
+    Tracker t;
+    const std::string file = "v1\n5000\nHello\n";
+    const Update* first = &t.Step(Sv(file), 4000);
+    CHECK(first->announce && first->show);
+    // The same content again: the same result without a new parse (no announce, no log).
+    for (int i = 0; i < 5; ++i) {
+        const Update& u = t.Step(Sv(std::string_view(file)), 4001 + i);
+        CHECK(u.show && !u.announce && !u.log_invalid && u.notice.message == "Hello");
+    }
+    const std::string bad = "nope";
+    CHECK(t.Step(Sv(bad), 4010).log_invalid);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(!t.Step(Sv(bad), 4011 + i).log_invalid);
+    }
+}
+
 int main() {
     TestParse();
+    TestDebounce();
+    TestTrackerCaching();
     TestCountdown();
     TestVisible();
     TestReminders();

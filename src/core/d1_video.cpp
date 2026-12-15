@@ -764,7 +764,19 @@ void DrawOverlayTab() {
 // ---- Tester tab ----
 // Quality-of-life tools for people testing the game. Everything here is read-only for the game
 // except the teleport, which keeps needing D1_TELEPORT.
-std::string tester_status;
+// A short status line that clears itself after 5 s; one for the mark, one for the browser.
+struct StatusLine {
+    std::string text;
+    double until = 0.0;
+    void Set(std::string t) {
+        text = std::move(t);
+        until = ImGui::GetTime() + 5.0;
+    }
+    const char* Current() const {
+        return !text.empty() && ImGui::GetTime() < until ? text.c_str() : nullptr;
+    }
+};
+StatusLine mark_status, browser_status;
 char mark_note[Core::D1Tester::MaxNoteChars + 1] = {};
 
 const char* EnvText(const char* name) {
@@ -790,7 +802,7 @@ void MarkMoment(const char* path) {
     using namespace Core::D1Tester;
     std::optional<Position> position;
     Position p{};
-    if (D1Teleport::ReadPlayer(p.data(), nullptr)) {
+    if (IsSupportedD1Build() && D1Teleport::ReadPlayer(p.data(), nullptr)) {
         position = p;
     }
     const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -801,10 +813,10 @@ void MarkMoment(const char* path) {
     out.write(line.data(), static_cast<std::streamsize>(line.size()));
     out.flush();
     if (out) {
-        tester_status = "Marked.";
+        mark_status.Set("Marked.");
         shadNotifications::QueueNotification("Marked", 2.0f, shadNotifications::position::TopRight);
     } else {
-        tester_status = "Could not write the mark file.";
+        mark_status.Set("Could not write the mark file.");
         LOG_ERROR(Config, "D1 Tester: could not append to the mark file");
     }
 }
@@ -833,7 +845,7 @@ void DrawTesterTab() {
         if (i > 0) {
             ImGui::SameLine();
         }
-        if (ImGui::RadioButton(StatsNames[i], stats_mode == i)) {
+        if (ImGui::RadioButton(StatsNames[i], stats_mode == i) && stats_mode != i) {
             stats_mode = i;
             Save();
         }
@@ -841,7 +853,7 @@ void DrawTesterTab() {
 
     Heading("Position");
     Position pos{};
-    const bool have_position = D1Teleport::ReadPlayer(pos.data(), nullptr);
+    const bool have_position = IsSupportedD1Build() && D1Teleport::ReadPlayer(pos.data(), nullptr);
     ImGui::TextUnformatted(have_position ? FormatPosition(pos).c_str()
                                          : "Not available right now.");
     if (!have_position) {
@@ -870,9 +882,9 @@ void DrawTesterTab() {
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::TextDisabled("%s", Unavailable);
-    } else if (!tester_status.empty()) {
+    } else if (const char* status = mark_status.Current()) {
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", tester_status.c_str());
+        ImGui::TextDisabled("%s", status);
     }
 
     Heading("Item manager");
@@ -882,13 +894,17 @@ void DrawTesterTab() {
         ImGui::BeginDisabled();
     }
     if (ImGui::Button("Open item manager") && !SDL_OpenURL(items_url)) {
-        tester_status = "Could not open the browser.";
+        browser_status.Set("Could not open the browser.");
     }
     if (!items_ok) {
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::TextDisabled("%s", items_url == nullptr ? Unavailable
                                                        : "Only a local address can be opened.");
+    }
+
+    if (const char* status = browser_status.Current()) {
+        ImGui::TextDisabled("%s", status);
     }
 
     Heading("Teleport");
@@ -965,9 +981,10 @@ void FreeCursorWhileOpen() {
 // only; it is not saved).
 const char* last_tab = "Video";
 
-bool BeginPanelTab(const char* name, bool restore) {
+// `restore` is the tab to select this frame (the one remembered when the panel opened), or null.
+bool BeginPanelTab(const char* name, const char* restore) {
     const ImGuiTabItemFlags flags =
-        restore && std::strcmp(last_tab, name) == 0 ? ImGuiTabItemFlags_SetSelected : 0;
+        restore != nullptr && std::strcmp(restore, name) == 0 ? ImGuiTabItemFlags_SetSelected : 0;
     if (!ImGui::BeginTabItem(name, nullptr, flags)) {
         return false;
     }
@@ -1158,39 +1175,41 @@ void Draw() {
                          ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar)) {
         const float footer = ImGui::GetFrameHeightWithSpacing() * 1.6f;
         D1Notice::DrawPanelLine();
+        const char* restore_tab =
+            just_opened ? last_tab : nullptr; // read once, before any tab runs
         if (ImGui::BeginTabBar("d1_tabs")) {
-            if (BeginPanelTab("Video", just_opened)) {
+            if (BeginPanelTab("Video", restore_tab)) {
                 ImGui::BeginChild("video", ImVec2(0, -footer));
                 DrawVideoTab();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-            if (BeginPanelTab("Mouse", just_opened)) {
+            if (BeginPanelTab("Mouse", restore_tab)) {
                 ImGui::BeginChild("mouse", ImVec2(0, -footer));
                 DrawMouseTab();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-            if (BeginPanelTab("Audio", just_opened)) {
+            if (BeginPanelTab("Audio", restore_tab)) {
                 ImGui::BeginChild("audio", ImVec2(0, -footer));
                 DrawAudioTab();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-            if (BeginPanelTab("Controls", just_opened)) {
+            if (BeginPanelTab("Controls", restore_tab)) {
                 ImGui::BeginChild("controls", ImVec2(0, -footer), ImGuiChildFlags_None,
                                   ImGuiWindowFlags_NoScrollbar);
                 D1Controls::Draw();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-            if (BeginPanelTab("Overlay", just_opened)) {
+            if (BeginPanelTab("Overlay", restore_tab)) {
                 ImGui::BeginChild("overlay", ImVec2(0, -footer));
                 DrawOverlayTab();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-            if (BeginPanelTab("Tester", just_opened)) {
+            if (BeginPanelTab("Tester", restore_tab)) {
                 ImGui::BeginChild("tester", ImVec2(0, -footer));
                 DrawTesterTab();
                 ImGui::EndChild();

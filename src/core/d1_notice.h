@@ -54,6 +54,9 @@ inline std::string_view TakeLine(std::string_view& rest) {
 /// the v1 format is Invalid.
 inline Parsed Parse(std::string_view content) {
     Parsed result;
+    if (content.substr(0, 3) == "\xEF\xBB\xBF") {
+        content.remove_prefix(3); // one UTF-8 byte order mark
+    }
     if (content.find_first_not_of(" \t\r\n") == std::string_view::npos) {
         return result; // Absent
     }
@@ -75,7 +78,8 @@ inline Parsed Parse(std::string_view content) {
         return result;
     }
     const std::string_view message = Detail::TakeLine(rest);
-    if (message.empty() || message.size() > MaxMessageBytes) {
+    if (message.find_first_not_of(' ') == std::string_view::npos ||
+        message.size() > MaxMessageBytes) {
         return result;
     }
     for (const char c : message) {
@@ -154,48 +158,80 @@ struct Update {
     Notice notice;
 };
 
-/// Follows the file's content from poll to poll. `content` is nullopt when the file is missing.
-class Tracker {
+/// Decides, for the poll thread, which reads to publish. A read that is missing or invalid is
+/// kept back once (the previous content stays), because a replace-by-rename can leave the file
+/// unreadable or half seen for a moment; two in a row are published.
+class Debounce {
 public:
-    Update Step(const std::optional<std::string_view>& content, std::int64_t now) {
-        Update out;
-        Parsed parsed;
-        if (content) {
-            parsed = Parse(*content);
+    bool Accept(const std::optional<std::string>& read) {
+        if (read && Parse(*read).status != ParseStatus::Invalid) {
+            misses_ = 0;
+            return true;
         }
-        if (parsed.status == ParseStatus::Invalid) {
-            if (!invalid_ || *invalid_ != *content) {
-                out.log_invalid = true;
-                invalid_ = std::string(*content);
-            }
-        } else {
-            invalid_.reset();
-        }
-        if (parsed.status != ParseStatus::Ok) {
-            current_.reset();
-            return out;
-        }
-        if (!current_ || *current_ != parsed.notice) {
-            current_ = parsed.notice;
-            fired_ = 0;
-            // Reminders for times that are already behind are covered by the announcement.
-            for (unsigned i = 0; i < 3; ++i) {
-                if (current_->start > 0 && current_->start - now <= ReminderSeconds[i]) {
-                    fired_ |= 1u << i;
-                }
-            }
-            out.announce = Visible(*current_, now);
-        } else if (Visible(*current_, now)) {
-            out.reminder = DueReminder(current_->start, now, fired_);
-        }
-        out.show = Visible(*current_, now);
-        out.notice = *current_;
-        return out;
+        return ++misses_ >= 2;
     }
 
 private:
+    int misses_ = 0;
+};
+
+/// Follows the file's content from poll to poll. `content` is nullopt when the file is missing.
+/// Nothing is parsed or allocated while the content is unchanged.
+class Tracker {
+public:
+    /// The returned reference is valid until the next Step.
+    const Update& Step(const std::optional<std::string_view>& content, std::int64_t now) {
+        update_.announce = false;
+        update_.reminder = 0;
+        update_.log_invalid = false;
+        const bool same = seen_ && content.has_value() == last_content_.has_value() &&
+                          (!content || *content == *last_content_);
+        if (!same) {
+            seen_ = true;
+            if (content) {
+                last_content_ = std::string(*content);
+            } else {
+                last_content_.reset();
+            }
+            Parsed parsed;
+            if (content) {
+                parsed = Parse(*content);
+            }
+            update_.log_invalid = parsed.status == ParseStatus::Invalid;
+            if (parsed.status != ParseStatus::Ok) {
+                current_.reset();
+            } else if (!current_ || *current_ != parsed.notice) {
+                current_ = parsed.notice;
+                update_.notice = parsed.notice;
+                fired_ = 0;
+                // Reminders for times that are already behind are covered by the announcement.
+                for (unsigned i = 0; i < 3; ++i) {
+                    if (current_->start > 0 && current_->start - now <= ReminderSeconds[i]) {
+                        fired_ |= 1u << i;
+                    }
+                }
+                announce_pending_ = true;
+            }
+        }
+        update_.show = false;
+        if (current_) {
+            update_.show = Visible(*current_, now);
+            if (announce_pending_) {
+                update_.announce = update_.show;
+                announce_pending_ = false;
+            } else if (update_.show) {
+                update_.reminder = DueReminder(current_->start, now, fired_);
+            }
+        }
+        return update_;
+    }
+
+private:
+    Update update_;
     std::optional<Notice> current_;
-    std::optional<std::string> invalid_;
+    std::optional<std::string> last_content_;
+    bool seen_ = false;
+    bool announce_pending_ = false;
     unsigned fired_ = 0;
 };
 

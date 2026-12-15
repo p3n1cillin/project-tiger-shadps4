@@ -61,6 +61,13 @@ int main() {
     CHECK(!IsLocalItemsUrl("http://127.0.0.1:80@evil.example/")); // the host would be evil.example
     CHECK(!IsLocalItemsUrl("http://127.0.0.1:80.evil.example/"));
     CHECK(!IsLocalItemsUrl("http://127.0.0.1:123456/"));
+    CHECK(IsLocalItemsUrl("http://127.0.0.1:1/"));
+    CHECK(IsLocalItemsUrl("http://127.0.0.1:65535/"));
+    CHECK(!IsLocalItemsUrl("http://127.0.0.1:65536/"));
+    CHECK(!IsLocalItemsUrl("http://127.0.0.1:99999/"));
+    CHECK(!IsLocalItemsUrl("http://127.0.0.1:0/"));
+    CHECK(!IsLocalItemsUrl("http://127.0.0.1:08080/"));
+    CHECK(!IsLocalItemsUrl("http://localhost:0"));
     CHECK(!IsLocalItemsUrl("http://localhost.evil.example:80/"));
     CHECK(!IsLocalItemsUrl("http://example.com/"));
     CHECK(!IsLocalItemsUrl("file:///C:/Windows/System32/calc.exe"));
