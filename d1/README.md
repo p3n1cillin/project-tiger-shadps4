@@ -367,6 +367,59 @@ Project-wide tasks and research live in
 [d1reimagined-source](https://github.com/p3n1cillin/d1reimagined-source/issues). Working with an AI
 agent? Point it at [AGENTS.md](../AGENTS.md).
 
+## Maintenance notice and Tester tab
+
+These are inert unless the launcher sets the variables. All four are read once, from the
+environment the emulator starts in.
+
+| Variable | Effect |
+|---|---|
+| `D1_NOTICE_FILE=PATH` | A small UTF-8 text file the launcher writes atomically (temporary file, then rename). While it holds a valid notice, a banner shows at the top centre of the game (panel open or not) and in the F10 panel's header. Unset or empty: nothing happens. |
+| `D1_MARK_FILE=PATH` | Enables F10 > Tester > "Mark this moment": appends one line per click to this file (below). Unset: the button is disabled. |
+| `D1_ITEMS_URL=URL` | Enables F10 > Tester > "Open item manager", which opens this URL in the system browser. Only `http://127.0.0.1:<port>` and `http://localhost:<port>` (optionally followed by a path, query or fragment) are opened. Unset: disabled ("Not available in this session"). |
+| `D1_LAUNCHER_SERVERS=TEXT` | Shown read-only in the Tester tab's "This session" block (first 60 characters) as the server mode. Unset: the line is not shown. |
+
+The Tester tab is always present. It has screenshot buttons (the same as F12 and Alt+F12), a stats
+overlay switch (the same setting as the Overlay tab), the player position with a copy button (when
+it can be read), the mark note, the item manager button, teleport (still needs `D1_TELEPORT=1`;
+shown disabled otherwise), session information (emulator commit, game serial and version, whether
+`D1_PLAYTRACE` is recording, frame rate, servers) and a list of the default hotkeys. The panel
+reopens on the tab that was open when it was closed (this run only; nothing is saved).
+
+### Notice file format (`D1_NOTICE_FILE`)
+
+```
+v1
+1796352000
+Servers go down for an update. Back in about 20 minutes.
+```
+
+- Line 1: `v1`.
+- Line 2: unix time in seconds (UTC) at which the maintenance starts, or `0` for a notice with no time.
+- Line 3: the message, at most 200 bytes, one line.
+- Anything else (another version, a non-numeric line 2, longer text, control characters, extra
+  lines) makes the emulator ignore the file and log one warning per distinct content. A missing or
+  empty file is no notice.
+- The file is read by a background thread once a second; a file that is missing for one read is
+  kept (a rename can leave it unreadable for a moment), two reads in a row remove the notice.
+- With a time, the banner counts down ("in 12 min", "in 45 s", then "now") and disappears 5 minutes
+  after the start time. Without a time it stays until the file is removed or emptied.
+- A toast is queued when a notice appears or its time or text changes, and again at 10 min, 5 min
+  and 1 min before the start (a notice that appears with 3 minutes left gets no 10 or 5 minute
+  toast).
+
+### Mark file format (`D1_MARK_FILE`)
+
+One line per mark, UTF-8, appended:
+
+```
+v1<TAB>unix_ms<TAB>x<TAB>y<TAB>z<TAB>free text
+```
+
+`x`, `y`, `z` are the Guardian's position in metres with three decimals, or empty when the position
+cannot be read (the same read as the teleport; build 56578 only). The free text is the note typed in
+the panel: printable ASCII only, tabs and newlines removed, at most 120 characters.
+
 ## Discord status file (`D1_DISCORD_STATUS_FILE`)
 
 With `D1_DISCORD=1` and `D1_DISCORD_STATUS_FILE=<path>`, the emulator checks the file every 5 s on a

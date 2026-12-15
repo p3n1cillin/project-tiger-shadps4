@@ -15,23 +15,31 @@
 #include <mutex>
 #include <string>
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_misc.h>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_video.h>
 #include <imgui.h>
 
 #include "common/d1_serials.h"
+#include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "common/path_util.h"
+#include "common/scm_rev.h"
 #include "core/cpu_patches.h"
 #include "core/d1_controls.h"
 #include "core/d1_frame_rate.h"
 #include "core/d1_native_mouse.h"
+#include "core/d1_notice.h"
+#include "core/d1_playtrace.h"
 #include "core/d1_teleport.h"
+#include "core/d1_tester.h"
 #include "core/d1_video.h"
 #include "core/d1_video_config.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/audio/audioout.h"
+#include "imgui/notifications_layer.h"
+#include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 
 #ifdef _WIN32
@@ -753,6 +761,202 @@ void DrawOverlayTab() {
          "the game's tick rate and a frame-time graph.");
 }
 
+// ---- Tester tab ----
+// Quality-of-life tools for people testing the game. Everything here is read-only for the game
+// except the teleport, which keeps needing D1_TELEPORT.
+// A short status line that clears itself after 5 s; one for the mark, one for the browser.
+struct StatusLine {
+    std::string text;
+    double until = 0.0;
+    void Set(std::string t) {
+        text = std::move(t);
+        until = ImGui::GetTime() + 5.0;
+    }
+    const char* Current() const {
+        return !text.empty() && ImGui::GetTime() < until ? text.c_str() : nullptr;
+    }
+};
+StatusLine mark_status, browser_status;
+char mark_note[Core::D1Tester::MaxNoteChars + 1] = {};
+
+const char* EnvText(const char* name) {
+    const char* v = std::getenv(name);
+    return v && *v ? v : nullptr;
+}
+
+int NoteCharFilter(ImGuiInputTextCallbackData* data) {
+    // Printable ASCII only, as the mark file takes.
+    return data->EventChar >= 0x20 && data->EventChar <= 0x7E ? 0 : 1;
+}
+
+void TakeScreenshot(VideoCore::ScreenshotRequest request) {
+    // The same choice as the F12 and Alt+F12 hotkeys (sdl_window.cpp).
+    if (request == VideoCore::ScreenshotRequest::GameOnly && VideoCore::IsRenderDocLoaded()) {
+        VideoCore::TriggerCapture();
+    } else {
+        VideoCore::RequestScreenshot(request);
+    }
+}
+
+void MarkMoment(const char* path) {
+    using namespace Core::D1Tester;
+    std::optional<Position> position;
+    Position p{};
+    if (IsSupportedD1Build() && D1Teleport::ReadPlayer(p.data(), nullptr)) {
+        position = p;
+    }
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+    const std::string line = FormatMarkLine(now_ms, position, mark_note);
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    out.write(line.data(), static_cast<std::streamsize>(line.size()));
+    out.flush();
+    if (out) {
+        mark_status.Set("Marked.");
+        shadNotifications::QueueNotification("Marked", 2.0f, shadNotifications::position::TopRight);
+    } else {
+        mark_status.Set("Could not write the mark file.");
+        LOG_ERROR(Config, "D1 Tester: could not append to the mark file");
+    }
+}
+
+void SessionRow(const char* label, const std::string& value) {
+    Label(label);
+    ImGui::TextUnformatted(value.c_str());
+}
+
+void DrawTesterTab() {
+    using namespace Core::D1Tester;
+    constexpr const char* Unavailable = "Not available in this session.";
+
+    Heading("Screenshots");
+    if (ImGui::Button("Screenshot")) {
+        TakeScreenshot(VideoCore::ScreenshotRequest::GameOnly);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Screenshot with overlays")) {
+        TakeScreenshot(VideoCore::ScreenshotRequest::WithOverlays);
+    }
+    ImGui::TextDisabled("The same as F12 and Alt+F12.");
+
+    Heading("Stats overlay");
+    for (int i = 0; i < static_cast<int>(StatsNames.size()); ++i) {
+        if (i > 0) {
+            ImGui::SameLine();
+        }
+        if (ImGui::RadioButton(StatsNames[i], stats_mode == i) && stats_mode != i) {
+            stats_mode = i;
+            Save();
+        }
+    }
+
+    Heading("Position");
+    Position pos{};
+    const bool have_position = IsSupportedD1Build() && D1Teleport::ReadPlayer(pos.data(), nullptr);
+    ImGui::TextUnformatted(have_position ? FormatPosition(pos).c_str()
+                                         : "Not available right now.");
+    if (!have_position) {
+        ImGui::BeginDisabled();
+    }
+    if (ImGui::Button("Copy position")) {
+        ImGui::SetClipboardText(FormatPosition(pos).c_str());
+    }
+    if (!have_position) {
+        ImGui::EndDisabled();
+    }
+
+    Heading("Mark this moment");
+    const char* mark_file = EnvText("D1_MARK_FILE");
+    Label("Note");
+    ImGui::InputTextWithHint("##mark_note", "optional, up to 120 characters", mark_note,
+                             sizeof(mark_note), ImGuiInputTextFlags_CallbackCharFilter,
+                             NoteCharFilter);
+    if (mark_file == nullptr) {
+        ImGui::BeginDisabled();
+    }
+    if (ImGui::Button("Mark this moment")) {
+        MarkMoment(mark_file);
+    }
+    if (mark_file == nullptr) {
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", Unavailable);
+    } else if (const char* status = mark_status.Current()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", status);
+    }
+
+    Heading("Item manager");
+    const char* items_url = EnvText("D1_ITEMS_URL");
+    const bool items_ok = items_url != nullptr && IsLocalItemsUrl(items_url);
+    if (!items_ok) {
+        ImGui::BeginDisabled();
+    }
+    if (ImGui::Button("Open item manager") && !SDL_OpenURL(items_url)) {
+        browser_status.Set("Could not open the browser.");
+    }
+    if (!items_ok) {
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", items_url == nullptr ? Unavailable
+                                                       : "Only a local address can be opened.");
+    }
+
+    if (const char* status = browser_status.Current()) {
+        ImGui::TextDisabled("%s", status);
+    }
+
+    Heading("Teleport");
+    if (D1Teleport::Enabled()) {
+        D1Teleport::DrawTab();
+    } else {
+        ImGui::BeginDisabled();
+        ImGui::Button("Teleport forward");
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextDisabled("Turned off. Start the game with D1_TELEPORT=1 to use it.");
+    }
+
+    Heading("This session");
+    SessionRow("Emulator",
+               std::string(Common::g_scm_rev).substr(0, 10) + " (" + Common::g_scm_branch + ")");
+    // The panel only draws once the game has started, so the game's info is filled in.
+    SessionRow("Game", std::string(MemoryPatcher::g_game_serial) + ", version " +
+                           std::string(Common::ElfInfo::Instance().AppVer()));
+    SessionRow("Play trace", EnvText("D1_PLAYTRACE") ? "Recording" : "Off");
+    char fps[32];
+    std::snprintf(fps, sizeof(fps), "%.0f", shown_fps);
+    SessionRow("Frame rate", fps);
+    if (const char* servers = EnvText("D1_LAUNCHER_SERVERS")) {
+        SessionRow("Servers", std::string(servers).substr(0, 60));
+    }
+
+    Heading("Hotkeys");
+    struct Hotkey {
+        const char* keys;
+        const char* what;
+    };
+    // The defaults in the input scripts (input_handler.cpp); a player can rebind them there.
+    const Hotkey keys[] = {
+        {"F10", "Open or close this panel"},
+        {"Esc", "Close this panel"},
+        {"F12", "Screenshot"},
+        {"Alt + F12", "Screenshot with overlays"},
+        {"F11", "Full screen"},
+        {"F9", "Pause"},
+        {"F7", "Mouse as stick on or off"},
+    };
+    for (const auto& key : keys) {
+        Label(key.keys);
+        ImGui::TextUnformatted(key.what);
+    }
+    if (D1Teleport::Enabled()) {
+        Label("F1");
+        ImGui::TextUnformatted("Teleport forward");
+    }
+}
+
 // The mouse layer keeps the window in relative mouse mode in play (hidden, locked cursor). While
 // the panel is open the cursor is freed so the panel can be clicked; closing it puts the mode back
 // as it was. Event thread (the main thread, where SDL changes the mode).
@@ -772,6 +976,20 @@ void FreeCursorWhileOpen() {
         SDL_SetWindowRelativeMouseMode(window, true);
     }
     was_open = now_open;
+}
+// The tab that was open when the panel last closed, selected again when it next opens (this run
+// only; it is not saved).
+const char* last_tab = "Video";
+
+// `restore` is the tab to select this frame (the one remembered when the panel opened), or null.
+bool BeginPanelTab(const char* name, const char* restore) {
+    const ImGuiTabItemFlags flags =
+        restore != nullptr && std::strcmp(restore, name) == 0 ? ImGuiTabItemFlags_SetSelected : 0;
+    if (!ImGui::BeginTabItem(name, nullptr, flags)) {
+        return false;
+    }
+    last_tab = name;
+    return true;
 }
 } // namespace
 
@@ -911,6 +1129,7 @@ bool ProcessEvent(const SDL_Event& event) {
 }
 
 void Draw() {
+    D1Notice::Draw(); // the maintenance banner shows with the panel open or not
     if (!enabled.load()) {
         return;
     }
@@ -939,6 +1158,9 @@ void Draw() {
     // The panel draws its own mouse pointer: the Windows one stays hidden while the game holds the
     // mouse for its cursor and mouse look.
     ImGui::GetIO().MouseDrawCursor = IsOpen();
+    static bool was_open = false;
+    const bool just_opened = IsOpen() && !was_open;
+    was_open = IsOpen();
     if (!IsOpen()) {
         return;
     }
@@ -952,41 +1174,44 @@ void Draw() {
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse |
                          ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar)) {
         const float footer = ImGui::GetFrameHeightWithSpacing() * 1.6f;
+        D1Notice::DrawPanelLine();
+        const char* restore_tab =
+            just_opened ? last_tab : nullptr; // read once, before any tab runs
         if (ImGui::BeginTabBar("d1_tabs")) {
-            if (ImGui::BeginTabItem("Video")) {
+            if (BeginPanelTab("Video", restore_tab)) {
                 ImGui::BeginChild("video", ImVec2(0, -footer));
                 DrawVideoTab();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Mouse")) {
+            if (BeginPanelTab("Mouse", restore_tab)) {
                 ImGui::BeginChild("mouse", ImVec2(0, -footer));
                 DrawMouseTab();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Audio")) {
+            if (BeginPanelTab("Audio", restore_tab)) {
                 ImGui::BeginChild("audio", ImVec2(0, -footer));
                 DrawAudioTab();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Controls")) {
+            if (BeginPanelTab("Controls", restore_tab)) {
                 ImGui::BeginChild("controls", ImVec2(0, -footer), ImGuiChildFlags_None,
                                   ImGuiWindowFlags_NoScrollbar);
                 D1Controls::Draw();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Overlay")) {
+            if (BeginPanelTab("Overlay", restore_tab)) {
                 ImGui::BeginChild("overlay", ImVec2(0, -footer));
                 DrawOverlayTab();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-            if (D1Teleport::Enabled() && ImGui::BeginTabItem("Testing")) {
-                ImGui::BeginChild("testing", ImVec2(0, -footer));
-                D1Teleport::DrawTab();
+            if (BeginPanelTab("Tester", restore_tab)) {
+                ImGui::BeginChild("tester", ImVec2(0, -footer));
+                DrawTesterTab();
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
@@ -1002,8 +1227,11 @@ void Draw() {
         // closing the window, so the emulator shuts down the usual way.
         static double exit_armed_until = 0.0;
         const bool exit_armed = ImGui::GetTime() < exit_armed_until;
-        ImGui::SameLine(ImGui::GetContentRegionMax().x - 110.0f - 8.0f - 130.0f);
-        if (ImGui::Button(exit_armed ? "Click to confirm" : "Exit game", ImVec2(130, 0))) {
+        constexpr float ButtonWidth = 130.0f;
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float right = ImGui::GetContentRegionMax().x;
+        ImGui::SameLine(right - ButtonWidth * 2 - spacing);
+        if (ImGui::Button(exit_armed ? "Click to confirm" : "Exit game", ImVec2(ButtonWidth, 0))) {
             if (exit_armed) {
                 SDL_Event quit{};
                 quit.type = SDL_EVENT_QUIT;
@@ -1013,8 +1241,8 @@ void Draw() {
                 exit_armed_until = ImGui::GetTime() + 3.0;
             }
         }
-        ImGui::SameLine(ImGui::GetContentRegionMax().x - 110.0f);
-        if (ImGui::Button("Close  (F10)", ImVec2(110, 0))) {
+        ImGui::SameLine(right - ButtonWidth);
+        if (ImGui::Button("Close (F10)", ImVec2(ButtonWidth, 0))) {
             visible = false;
         }
     }
