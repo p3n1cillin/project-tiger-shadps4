@@ -887,9 +887,10 @@ void SendReport(const char* request_path) {
     if (IsSupportedD1Build() && D1Teleport::ReadPlayer(p.data(), nullptr)) {
         position = p;
     }
-    TakeScreenshot(VideoCore::ScreenshotRequest::GameOnly);
+    // With RenderDoc loaded the screenshot hotkey makes a capture instead, which saves no PNG.
+    const bool with_screenshot = !VideoCore::IsRenderDocLoaded();
     const std::int64_t now_ms = NowUnixMs();
-    const std::string json = FormatReportRequest(now_ms, position, mark_note, true);
+    const std::string json = FormatReportRequest(now_ms, position, mark_note, with_screenshot);
     // Written whole to a temporary file, then renamed over the request, so the launcher never
     // reads half a request.
     const std::string tmp = std::string(request_path) + ".tmp";
@@ -909,6 +910,11 @@ void SendReport(const char* request_path) {
         report_status.Set("Could not write the report request.");
         LOG_ERROR(Config, "D1 Tester: could not write the report request");
         return;
+    }
+    // Only once the request is down, so a failed write takes no picture. It is saved after now_ms,
+    // as the launcher looks for a PNG written at or after the request time.
+    if (with_screenshot) {
+        TakeScreenshot(VideoCore::ScreenshotRequest::GameOnly);
     }
     report_wait.waiting = true;
     report_wait.requested_unix_ms = now_ms;
