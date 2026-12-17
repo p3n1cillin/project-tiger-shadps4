@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <mutex>
@@ -776,7 +777,7 @@ struct StatusLine {
         return !text.empty() && ImGui::GetTime() < until ? text.c_str() : nullptr;
     }
 };
-StatusLine mark_status, browser_status;
+StatusLine mark_status, browser_status, report_status;
 char mark_note[Core::D1Tester::MaxNoteChars + 1] = {};
 
 const char* EnvText(const char* name) {
@@ -818,6 +819,110 @@ void MarkMoment(const char* path) {
     } else {
         mark_status.Set("Could not write the mark file.");
         LOG_ERROR(Config, "D1 Tester: could not append to the mark file");
+    }
+}
+
+// "Report a problem": the request file goes to the launcher, which writes the answer back to
+// D1_REPORT_RESULT. One report at a time; the result file is looked at once a second at most.
+struct ReportWait {
+    bool waiting = false;
+    std::int64_t requested_unix_ms = 0;
+    double deadline = 0.0;
+    double next_check = 0.0;
+};
+ReportWait report_wait;
+constexpr double ReportTimeoutSeconds = 60.0;
+constexpr double ReportCheckSeconds = 1.0;
+
+std::int64_t NowUnixMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+// Called every frame (also with the panel closed); does nothing unless a report is waiting.
+void PollReport() {
+    if (!report_wait.waiting) {
+        return;
+    }
+    const double now = ImGui::GetTime();
+    if (now >= report_wait.deadline) {
+        report_wait.waiting = false;
+        report_status.Set("No answer from the launcher.");
+        return;
+    }
+    if (now < report_wait.next_check) {
+        return;
+    }
+    report_wait.next_check = now + ReportCheckSeconds;
+    const char* path = EnvText("D1_REPORT_RESULT");
+    if (path == nullptr) {
+        return;
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return;
+    }
+    std::string text(4096, '\0');
+    in.read(text.data(), static_cast<std::streamsize>(text.size()));
+    text.resize(static_cast<size_t>(in.gcount()));
+    in.close();
+    const auto result = Core::D1Tester::ParseReportResult(text);
+    if (!result || !Core::D1Tester::ReportResultMatches(*result, report_wait.requested_unix_ms)) {
+        return; // still being written, or the answer to an older request
+    }
+    report_wait.waiting = false;
+    const std::string status = Core::D1Tester::FormatReportStatus(*result);
+    report_status.Set(status);
+    // The status line fades after 5 s; a notification stays long enough to read the id.
+    shadNotifications::QueueNotification(status, 6.0f, shadNotifications::position::TopRight);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+void SendReport(const char* request_path) {
+    using namespace Core::D1Tester;
+    std::optional<Position> position;
+    Position p{};
+    if (IsSupportedD1Build() && D1Teleport::ReadPlayer(p.data(), nullptr)) {
+        position = p;
+    }
+    // With RenderDoc loaded the screenshot hotkey makes a capture instead, which saves no PNG.
+    const bool with_screenshot = !VideoCore::IsRenderDocLoaded();
+    const std::int64_t now_ms = NowUnixMs();
+    const std::string json = FormatReportRequest(now_ms, position, mark_note, with_screenshot);
+    // Written whole to a temporary file, then renamed over the request, so the launcher never
+    // reads half a request.
+    const std::string tmp = std::string(request_path) + ".tmp";
+    bool written = false;
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(json.data(), static_cast<std::streamsize>(json.size()));
+        out.flush();
+        written = static_cast<bool>(out);
+    }
+    std::error_code ec;
+    if (written) {
+        std::filesystem::rename(tmp, request_path, ec);
+    }
+    if (!written || ec) {
+        std::filesystem::remove(tmp, ec);
+        report_status.Set("Could not write the report request.");
+        LOG_ERROR(Config, "D1 Tester: could not write the report request");
+        return;
+    }
+    // Only once the request is down, so a failed write takes no picture. It is saved after now_ms,
+    // as the launcher looks for a PNG written at or after the request time.
+    if (with_screenshot) {
+        TakeScreenshot(VideoCore::ScreenshotRequest::GameOnly);
+    }
+    report_wait.waiting = true;
+    report_wait.requested_unix_ms = now_ms;
+    report_wait.deadline = ImGui::GetTime() + ReportTimeoutSeconds;
+    report_wait.next_check = ImGui::GetTime() + ReportCheckSeconds;
+    report_status.Set("Sending report...");
+    if (const char* mark_file = EnvText("D1_MARK_FILE")) {
+        MarkMoment(mark_file);
     }
 }
 
@@ -885,6 +990,30 @@ void DrawTesterTab() {
     } else if (const char* status = mark_status.Current()) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", status);
+    }
+
+    Heading("Report a problem");
+    const char* report_file = EnvText("D1_REPORT_REQUEST");
+    if (report_file == nullptr) {
+        ImGui::TextDisabled("In-game reports need the launcher.");
+    } else {
+        ImGui::TextDisabled("Uses the note above, a screenshot and your position.");
+        // Read once: a press starts the wait, and EndDisabled needs a BeginDisabled before it.
+        const bool waiting = report_wait.waiting;
+        if (waiting) {
+            ImGui::BeginDisabled();
+        }
+        if (ImGui::Button("Report a problem")) {
+            SendReport(report_file);
+        }
+        if (waiting) {
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::TextDisabled("Sending report...");
+        } else if (const char* status = report_status.Current()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", status);
+        }
     }
 
     Heading("Item manager");
@@ -1135,6 +1264,7 @@ void Draw() {
     }
     std::lock_guard lock{settings_mutex};
     SampleFrame();
+    PollReport();
     if (!mouse_applied) {
         // The saved mouse settings, unless the environment set them for this run.
         auto look = D1NativeMouse::GetLookSettings();
