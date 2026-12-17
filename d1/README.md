@@ -377,11 +377,13 @@ environment the emulator starts in.
 | `D1_NOTICE_FILE=PATH` | A small UTF-8 text file the launcher writes atomically (temporary file, then rename). While it holds a valid notice, a banner shows at the top centre of the game (panel open or not) and in the F10 panel's header. Unset or empty: nothing happens. |
 | `D1_MARK_FILE=PATH` | Enables F10 > Tester > "Mark this moment": appends one line per click to this file (below). Unset: the button is disabled. |
 | `D1_ITEMS_URL=URL` | Enables F10 > Tester > "Open item manager", which opens this URL in the system browser. Only `http://127.0.0.1:<port>` and `http://localhost:<port>` (optionally followed by a path, query or fragment) are opened. Unset: disabled ("Not available in this session"). |
+| `D1_REPORT_REQUEST=PATH` | Enables F10 > Tester > "Report a problem". A press asks for a screenshot (as the Screenshot button), writes `PATH.tmp` and renames it over `PATH` with one JSON object: `{"schema":1,"requested_unix_ms":<ms>,"note":"<mark note>","position":[x,y,z] or null,"screenshot_requested":true}`, and also marks the moment when `D1_MARK_FILE` is set. Unset: the button is not shown ("In-game reports need the launcher."). |
+| `D1_REPORT_RESULT=PATH` | The launcher's answer, once a second at most while a report waits: `{"schema":1,"requested_unix_ms":<same>,"ok":true,"id":"R-XXXXXXXX","message":"..."}`. Used only when `requested_unix_ms` matches (0, sent when the launcher could not read the timestamp, also counts); the panel shows "Report sent: <id>" or "Report not sent: <message>" and deletes the file. No answer in 60 s: "No answer from the launcher." |
 | `D1_LAUNCHER_SERVERS=TEXT` | Shown read-only in the Tester tab's "This session" block (first 60 characters) as the server mode. Unset: the line is not shown. |
 
 The Tester tab is always present. It has screenshot buttons (the same as F12 and Alt+F12), a stats
 overlay switch (the same setting as the Overlay tab), the player position with a copy button (when
-it can be read), the mark note, the item manager button, teleport (still needs `D1_TELEPORT=1`;
+it can be read), the mark note, the report button (with `D1_REPORT_REQUEST`), the item manager button, teleport (still needs `D1_TELEPORT=1`;
 shown disabled otherwise), session information (emulator commit, game serial and version, whether
 `D1_PLAYTRACE` is recording, frame rate, servers) and a list of the default hotkeys. The panel
 reopens on the tab that was open when it was closed (this run only; nothing is saved).
