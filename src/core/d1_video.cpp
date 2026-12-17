@@ -998,13 +998,15 @@ void DrawTesterTab() {
         ImGui::TextDisabled("In-game reports need the launcher.");
     } else {
         ImGui::TextDisabled("Uses the note above, a screenshot and your position.");
-        if (report_wait.waiting) {
+        // Read once: a press starts the wait, and EndDisabled needs a BeginDisabled before it.
+        const bool waiting = report_wait.waiting;
+        if (waiting) {
             ImGui::BeginDisabled();
         }
         if (ImGui::Button("Report a problem")) {
             SendReport(report_file);
         }
-        if (report_wait.waiting) {
+        if (waiting) {
             ImGui::EndDisabled();
             ImGui::SameLine();
             ImGui::TextDisabled("Sending report...");
