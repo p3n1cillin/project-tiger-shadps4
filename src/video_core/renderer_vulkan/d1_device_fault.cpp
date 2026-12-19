@@ -7,7 +7,9 @@
 #include <vector>
 #include <fmt/format.h>
 #include "common/d1_crash_note.h"
+#include "common/io_file.h"
 #include "common/logging/log.h"
+#include "common/path_util.h"
 #include "video_core/renderer_vulkan/d1_device_fault.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 
@@ -117,6 +119,12 @@ void OnResult(vk::Result result, const Instance& instance) {
         Describe(text, i == 1 ? "  newest " : "  before that ", ring[(made - i) % RingSize]);
     }
     text += upload.empty() ? bindings : upload;
+    for (const auto& range : guest_ranges) {
+        const auto path = Common::FS::GetUserPath(Common::FS::PathType::LogDir) /
+                          fmt::format("d1_fault_{}_{:x}.bin", range.name, range.address);
+        Common::FS::IOFile file{path, Common::FS::FileAccessMode::Create};
+        file.WriteRaw<u8>(reinterpret_cast<const void*>(range.address), range.size);
+    }
     LOG_CRITICAL(Render_Vulkan, "Device lost.\n{}", text);
     std::strncpy(Common::d1_gpu_fault_report, text.c_str(),
                  sizeof(Common::d1_gpu_fault_report) - 1);

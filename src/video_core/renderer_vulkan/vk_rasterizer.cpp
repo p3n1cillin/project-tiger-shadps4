@@ -183,9 +183,31 @@ static D1Fault::Record* D1FaultRecord(const Scheduler& scheduler, D1Fault::Kind 
 }
 
 // D1_GPU_FAULT=2: the textures, samplers and buffers of each stage.
-static void D1FaultBindings(const GraphicsPipeline& pipeline) {
+static void D1FaultBindings(const GraphicsPipeline& pipeline, const AmdGpu::Regs& regs) {
     auto& out = D1Fault::bindings;
+    auto& ranges = D1Fault::guest_ranges;
     out.clear();
+    ranges.clear();
+    const auto& key = pipeline.GetGraphicsKey();
+    out += fmt::format("  primitive {} restart {} at {:#x} polygon {} samples {} z {} colors {}\n",
+                       u32(regs.primitive_type), u32(regs.enable_primitive_restart),
+                       u32(regs.primitive_restart_index), u32(key.polygon_mode),
+                       u32(key.num_samples), u32(key.z_format), key.num_color_attachments);
+    if (const auto* vs = pipeline.GetStages()[u32(Shader::SwStage::Vertex)]) {
+        for (const auto& attrib : pipeline.GetFetchShader().attributes) {
+            const auto b = attrib.GetSharp(*vs);
+            out += fmt::format("    attribute {} {:#x} stride {} records {} format {}/{}\n",
+                               u32(attrib.dest_vgpr), u64(b.base_address), u32(b.stride),
+                               u32(b.num_records), u32(b.GetDataFmt()), u32(b.GetNumberFmt()));
+            ranges.push_back({fmt::format("vertex{}", u32(attrib.dest_vgpr)), u64(b.base_address),
+                              b.GetSize()});
+        }
+    }
+    ranges.push_back({"index", regs.index_base_address.Address<VAddr>(),
+                      regs.num_indices * (regs.index_buffer_type.index_type ==
+                                                  AmdGpu::IndexType::Index16
+                                              ? 2ull
+                                              : 4ull)});
     for (const auto* stage : pipeline.GetStages()) {
         if (!stage) {
             continue;
@@ -209,6 +231,10 @@ static void D1FaultBindings(const GraphicsPipeline& pipeline) {
             const auto b = desc.GetSharp(*stage);
             out += fmt::format("    buffer {:#x} stride {} records {}\n", u64(b.base_address),
                                u32(b.stride), u32(b.num_records));
+            if (b.num_records != 0) {
+                ranges.push_back({fmt::format("buffer_{:x}", stage->pgm_hash), u64(b.base_address),
+                                  b.GetSize()});
+            }
         }
     }
 }
@@ -787,7 +813,7 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const D1AheadDraw* d1_a
             D1FaultIndex(record, regs, index_offset);
         }
         if (D1Fault::Step()) {
-            D1FaultBindings(*pipeline);
+            D1FaultBindings(*pipeline, regs);
         }
         cmdbuf.Run([record](vk::CommandBuffer c) { c.setCheckpointNV(record); });
     }

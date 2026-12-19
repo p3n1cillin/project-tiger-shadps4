@@ -4,6 +4,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 #include <array>
 #include <atomic>
 #include <cstdlib>
@@ -69,6 +70,13 @@ inline bool Step() {
 
 /// With Step(): what the newest graphics draw was given, one resource a line.
 inline std::string bindings;
+/// With Step(): the guest memory that draw reads, written beside the log when the device is lost.
+struct GuestRange {
+    std::string name;
+    u64 address;
+    u64 size;
+};
+inline std::vector<GuestRange> guest_ranges;
 /// With Step(): the texture upload the GPU is being waited for, empty once it is done.
 inline std::string upload;
 
