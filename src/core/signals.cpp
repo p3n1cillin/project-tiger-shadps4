@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include "common/arch.h"
 #include "common/assert.h"
+#include "common/d1_crash_note.h"
 #include "common/d1_serials.h"
 #include "common/decoder.h"
 #include "common/logging/log.h"
@@ -130,6 +131,9 @@ static void D1WriteCrashFile(DWORD code, PVOID address, const EXCEPTION_POINTERS
                    "rdi={:#x} rbp={:#x} r12={:#x} r13={:#x} r15={:#x}\n",
                    mc.mc_rip, mc.mc_rsp, mc.mc_rax, mc.mc_rbx, mc.mc_rcx, mc.mc_rdx, mc.mc_rsi,
                    mc.mc_rdi, mc.mc_rbp, mc.mc_r12, mc.mc_r13, mc.mc_r15);
+        }
+        if (Common::d1_crash_note[0] != '\0') {
+            append("doing: {}\n", static_cast<const char*>(Common::d1_crash_note));
         }
         void* frames[62]{};
         const USHORT count = RtlCaptureStackBackTrace(0, 62, frames, nullptr);

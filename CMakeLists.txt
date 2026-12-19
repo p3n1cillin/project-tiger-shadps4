@@ -870,6 +870,7 @@ set(COMMON src/common/logging/classes.cpp
            src/common/string_util.h
            src/common/thread.cpp
            src/common/d1_trace.cpp
+           src/common/d1_crash_note.h
            src/common/d1_trace.h
            src/common/thread.h
            src/common/types.h
