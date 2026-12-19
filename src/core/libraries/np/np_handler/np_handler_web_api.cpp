@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include "common/logging/log.h"
 #include "core/libraries/np/np_handler/np_handler.h"
@@ -81,7 +82,13 @@ void NpHandler::OnWebApiPushEvent(s32 user_id, const ShadNet::NotifyWebApiPushEv
                 inv.from_account_id = ev.fromAccountId;
                 v.push_back(std::move(inv));
             }
-            ImGui::InvitationPrompt::Push(user_id, invitation_id, session_id, n.fromNpid);
+            // D1_INVITE_NATIVE=1: hand the invitation to the game, whose own dialog then asks.
+            const char* native = std::getenv("D1_INVITE_NATIVE");
+            if (native != nullptr && native[0] == '1') {
+                AcceptSessionInvitation(user_id, invitation_id);
+            } else {
+                ImGui::InvitationPrompt::Push(user_id, invitation_id, session_id, n.fromNpid);
+            }
         }
     }
 }
