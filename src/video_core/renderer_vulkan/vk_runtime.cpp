@@ -384,10 +384,10 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
     // D1: a copy larger than the destination is invalid and can fault inside the driver. Sizes are
     // only comparable between two images of the same kind of texel block.
     const bool same_block = src->info.props.is_block == dst->info.props.is_block;
-    const u32 base_width = same_block ? std::min(src->info.size.width, dst->info.size.width)
-                                      : src->info.size.width;
-    const u32 base_height = same_block ? std::min(src->info.size.height, dst->info.size.height)
-                                       : src->info.size.height;
+    const u32 base_width =
+        same_block ? std::min(src->info.size.width, dst->info.size.width) : src->info.size.width;
+    const u32 base_height =
+        same_block ? std::min(src->info.size.height, dst->info.size.height) : src->info.size.height;
     const u32 base_depth =
         dst->info.type == AmdGpu::ImageType::Color3D ? dst->info.size.depth : src->info.size.depth;
 
