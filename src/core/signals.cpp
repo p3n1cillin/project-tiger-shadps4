@@ -135,6 +135,9 @@ static void D1WriteCrashFile(DWORD code, PVOID address, const EXCEPTION_POINTERS
         if (Common::d1_crash_note[0] != '\0') {
             append("doing: {}\n", static_cast<const char*>(Common::d1_crash_note));
         }
+        if (Common::d1_gpu_fault_report[0] != '\0') {
+            append("{}", static_cast<const char*>(Common::d1_gpu_fault_report));
+        }
         void* frames[62]{};
         const USHORT count = RtlCaptureStackBackTrace(0, 62, frames, nullptr);
         for (USHORT i = 0; i < count; ++i) {

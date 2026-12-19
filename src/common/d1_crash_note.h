@@ -9,4 +9,7 @@ namespace Common {
 /// driver faults inside the call. Empty outside such a call.
 inline thread_local char d1_crash_note[320]{};
 
+/// D1: what the graphics driver said about a lost device, kept for d1_crash.txt.
+inline char d1_gpu_fault_report[3072]{};
+
 } // namespace Common

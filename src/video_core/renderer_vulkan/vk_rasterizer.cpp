@@ -23,6 +23,7 @@
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/buffer_cache/buffer_cache.h"
+#include "video_core/renderer_vulkan/d1_device_fault.h"
 #include "video_core/renderer_vulkan/d1_draw_perf.h"
 #include "video_core/renderer_vulkan/d1_undo.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
@@ -165,6 +166,28 @@ bool D1DumpActive() {
     return D1DumpState().active;
 }
 } // namespace
+
+// D1_GPU_FAULT: names a draw or dispatch for the checkpoint the GPU reports when the device is
+// lost.
+static D1Fault::Record* D1FaultRecord(const Scheduler& scheduler, D1Fault::Kind kind, u64 pipeline,
+                                      u64 vs_hash, u64 fs_cs_hash, u32 count, u32 instances) {
+    D1Fault::Record* record = D1Fault::NewRecord();
+    record->pipeline = pipeline;
+    record->vs_hash = vs_hash;
+    record->fs_cs_hash = fs_cs_hash;
+    record->submit = scheduler.CurrentTick();
+    record->kind = static_cast<u32>(kind);
+    record->count = count;
+    record->instances = instances;
+    return record;
+}
+
+static void D1FaultIndex(D1Fault::Record* record, const AmdGpu::Regs& regs, u32 index_offset) {
+    const bool is_index16 = regs.index_buffer_type.index_type == AmdGpu::IndexType::Index16;
+    record->index_address = regs.index_base_address.Address<VAddr>();
+    record->index_type = is_index16 ? 16 : 32;
+    record->index_offset = index_offset;
+}
 
 static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     // TODO(roamic): Add support for multiple viewports and geometry shaders when ViewportIndex
@@ -722,6 +745,18 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const D1AheadDraw* d1_a
     const D1Cmd cmdbuf{scheduler}; // D1_GPU_THREADS
     BindGraphicsPipeline(pipeline);
 
+    if (D1Fault::Enabled()) {
+        auto* record =
+            D1FaultRecord(scheduler, is_indexed ? D1Fault::Kind::DrawIndexed : D1Fault::Kind::Draw,
+                          u64(VkPipeline(pipeline->Handle())),
+                          pipeline->GetGraphicsKey().stage_hashes[u32(Shader::SwStage::Vertex)],
+                          pipeline->GetGraphicsKey().stage_hashes[u32(Shader::SwStage::Fragment)],
+                          regs.num_indices, regs.num_instances.NumInstances());
+        if (is_indexed) {
+            D1FaultIndex(record, regs, index_offset);
+        }
+        cmdbuf.Run([record](vk::CommandBuffer c) { c.setCheckpointNV(record); });
+    }
     const bool counted = OcclusionBegin(cmdbuf);
     if (is_indexed) {
         cmdbuf.drawIndexed(regs.num_indices, regs.num_instances.NumInstances(), 0,
@@ -806,6 +841,18 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
     const auto cmdbuf = scheduler.CommandBuffer();
     BindGraphicsPipeline(pipeline);
 
+    if (D1Fault::Enabled()) {
+        auto* record = D1FaultRecord(
+            scheduler,
+            is_indexed ? D1Fault::Kind::DrawIndexedIndirect : D1Fault::Kind::DrawIndirect,
+            u64(VkPipeline(pipeline->Handle())),
+            pipeline->GetGraphicsKey().stage_hashes[u32(Shader::SwStage::Vertex)],
+            pipeline->GetGraphicsKey().stage_hashes[u32(Shader::SwStage::Fragment)], max_count, 0);
+        if (is_indexed) {
+            D1FaultIndex(record, liverpool->RenderRegs(), 0);
+        }
+        cmdbuf.setCheckpointNV(record);
+    }
     const bool counted = OcclusionBegin(cmdbuf);
     if (is_indexed) {
         ASSERT(sizeof(VkDrawIndexedIndirectCommand) == stride);
@@ -894,6 +941,11 @@ void Rasterizer::DispatchDirect() {
                 cs_program.num_thread_y.full, cs_program.num_thread_z.full, shader);
         }
     }
+    if (D1Fault::Enabled()) {
+        cmdbuf.setCheckpointNV(D1FaultRecord(
+            scheduler, D1Fault::Kind::Dispatch, u64(VkPipeline(pipeline->Handle())), 0, cs.pgm_hash,
+            cs_program.dim_x * cs_program.dim_y * cs_program.dim_z, 0));
+    }
     cmdbuf.dispatch(cs_program.dim_x, cs_program.dim_y, cs_program.dim_z);
     DebugState.IncDispatch();
 
@@ -933,6 +985,11 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
 
     const auto cmdbuf = scheduler.CommandBuffer();
     cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline->Handle());
+    if (D1Fault::Enabled()) {
+        cmdbuf.setCheckpointNV(D1FaultRecord(
+            scheduler, D1Fault::Kind::DispatchIndirect, u64(VkPipeline(pipeline->Handle())), 0,
+            pipeline->GetStage(Shader::SwStage::Compute).pgm_hash, 0, 0));
+    }
     cmdbuf.dispatchIndirect(buffer->Handle(), base);
     DebugState.IncDispatch();
 
@@ -1156,6 +1213,12 @@ void Rasterizer::BindVertexBuffers(const GraphicsPipeline* pipeline) {
         Scratch().d1_ahead && !Scratch().d1_ahead->vs_sharps.empty()
             ? Scratch().d1_ahead->vs_sharps.data()
             : nullptr);
+    if (D1Fault::Enabled()) {
+        D1Fault::pending_vertices.count = 0;
+        for (const auto& buffer : guest_buffers) {
+            D1Fault::NoteVertexBuffer(buffer.base_address, buffer.GetSize());
+        }
+    }
 
     auto& d1_binds = scheduler.GetDynamicState().d1_binds;
     static_assert(MaxVertexBufferCount == DynamicState::D1Binds::MaxVertexInputs);
