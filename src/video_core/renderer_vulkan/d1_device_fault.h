@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <string>
 #include <array>
 #include <atomic>
 #include <cstdlib>
@@ -65,6 +66,9 @@ inline bool Step() {
     }();
     return on;
 }
+
+/// With Step(): what the newest graphics draw was given, one resource a line.
+inline std::string bindings;
 
 /// The vertex buffers the next Record takes (set by the draw's vertex buffer binding).
 struct PendingVertices {

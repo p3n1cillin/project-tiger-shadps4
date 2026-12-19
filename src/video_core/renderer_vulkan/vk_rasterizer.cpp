@@ -182,6 +182,37 @@ static D1Fault::Record* D1FaultRecord(const Scheduler& scheduler, D1Fault::Kind 
     return record;
 }
 
+// D1_GPU_FAULT=2: the textures, samplers and buffers of each stage.
+static void D1FaultBindings(const GraphicsPipeline& pipeline) {
+    auto& out = D1Fault::bindings;
+    out.clear();
+    for (const auto* stage : pipeline.GetStages()) {
+        if (!stage) {
+            continue;
+        }
+        out += fmt::format("  stage {:#x}\n", stage->pgm_hash);
+        for (const auto& desc : stage->images) {
+            const auto t = desc.GetSharp(*stage);
+            out += fmt::format(
+                "    image {:#x} type {} format {}/{} {}x{}x{} pitch {} mips {}-{} layers {}-{} "
+                "tiling {} pow2 {} array {} depth {}\n",
+                t.Address(), u32(t.type), u32(t.data_format), u32(t.num_format), t.width + 1,
+                t.height + 1, t.depth + 1, t.pitch + 1, u32(t.base_level), u32(t.last_level),
+                u32(t.base_array), u32(t.last_array), u32(t.tiling_index), u32(t.pow2pad),
+                desc.is_array, desc.is_depth);
+        }
+        for (const auto& desc : stage->samplers) {
+            const auto s = desc.GetSharp(*stage);
+            out += fmt::format("    sampler {:#x} {:#x}\n", u64(s.raw0), u64(s.raw1));
+        }
+        for (const auto& desc : stage->buffers) {
+            const auto b = desc.GetSharp(*stage);
+            out += fmt::format("    buffer {:#x} stride {} records {}\n", u64(b.base_address),
+                               u32(b.stride), u32(b.num_records));
+        }
+    }
+}
+
 static void D1FaultIndex(D1Fault::Record* record, const AmdGpu::Regs& regs, u32 index_offset) {
     const bool is_index16 = regs.index_buffer_type.index_type == AmdGpu::IndexType::Index16;
     record->index_address = regs.index_base_address.Address<VAddr>();
@@ -754,6 +785,9 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const D1AheadDraw* d1_a
                           regs.num_indices, regs.num_instances.NumInstances());
         if (is_indexed) {
             D1FaultIndex(record, regs, index_offset);
+        }
+        if (D1Fault::Step()) {
+            D1FaultBindings(*pipeline);
         }
         cmdbuf.Run([record](vk::CommandBuffer c) { c.setCheckpointNV(record); });
     }
