@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/alignment.h"
+#include "common/d1_crash_note.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -344,6 +345,31 @@ void Runtime::DownloadImage(VideoCore::Image* src, const VideoCore::Buffer* dst,
     }
 }
 
+// D1: one picture of a copy, as the crash note names it.
+struct D1CopySide {
+    explicit D1CopySide(const VideoCore::Image& i)
+        : address{i.info.guest_address}, width{i.info.size.width}, height{i.info.size.height},
+          depth{i.info.size.depth}, levels{i.info.resources.levels},
+          layers{i.info.resources.layers}, samples{i.info.num_samples}, type{u32(i.info.type)},
+          format{i.info.pixel_format} {}
+
+    u64 address;
+    u32 width, height, depth, levels, layers, samples, type;
+    vk::Format format;
+};
+
+static void D1NoteCopy(size_t regions, const D1CopySide& a, const D1CopySide& b) {
+    auto& note = Common::d1_crash_note;
+    const auto res = fmt::format_to_n(
+        note, sizeof(note) - 1,
+        "image copy, {} region(s): {:#x} {}x{}x{} levels {} layers {} samples {} type {} format {}"
+        " -> {:#x} {}x{}x{} levels {} layers {} samples {} type {} format {}",
+        regions, a.address, a.width, a.height, a.depth, a.levels, a.layers, a.samples, a.type,
+        u32(a.format), b.address, b.width, b.height, b.depth, b.levels, b.layers, b.samples, b.type,
+        u32(b.format));
+    *res.out = '\0';
+}
+
 void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
     const u32 num_mips = std::min(src->info.resources.levels, dst->info.resources.levels);
 
@@ -355,8 +381,13 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
                   vk::to_string(src->info.pixel_format), vk::to_string(dst->info.pixel_format));
     }
 
-    const u32 base_width = src->info.size.width;
-    const u32 base_height = src->info.size.height;
+    // D1: a copy larger than the destination is invalid and can fault inside the driver. Sizes are
+    // only comparable between two images of the same kind of texel block.
+    const bool same_block = src->info.props.is_block == dst->info.props.is_block;
+    const u32 base_width =
+        same_block ? std::min(src->info.size.width, dst->info.size.width) : src->info.size.width;
+    const u32 base_height =
+        same_block ? std::min(src->info.size.height, dst->info.size.height) : src->info.size.height;
     const u32 base_depth =
         dst->info.type == AmdGpu::ImageType::Color3D ? dst->info.size.depth : src->info.size.depth;
 
@@ -437,10 +468,13 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
     if (D1DeferTransfers()) {
         // (an image the copy reads is destroyed only after the GPU has run its submit)
         D1Cmd{scheduler}.Run([src_image = src->GetImage(), dst_image = dst->GetImage(),
+                              from = D1CopySide{*src}, to = D1CopySide{*dst},
                               list = std::vector<vk::ImageCopy>(regions.begin(), regions.end())](
                                  vk::CommandBuffer c) {
+            D1NoteCopy(list.size(), from, to);
             c.copyImage(src_image, vk::ImageLayout::eTransferSrcOptimal, dst_image,
                         vk::ImageLayout::eTransferDstOptimal, list);
+            Common::d1_crash_note[0] = '\0';
         });
     } else {
         auto cmdbuf = scheduler.CommandBuffer();
