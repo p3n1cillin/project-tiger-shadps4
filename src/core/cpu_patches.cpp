@@ -3269,6 +3269,8 @@ bool InstallD1NullRegSkip(u64 site_vaddr, std::span<const u8> span, u64 skip_to_
         Xbyak::Label normal_label;
         if (reg == D1NullGuardReg::Rcx) {
             g.test(rcx, rcx);
+        } else if (reg == D1NullGuardReg::Rsi) {
+            g.test(rsi, rsi);
         } else {
             g.test(rdi, rdi);
         }
