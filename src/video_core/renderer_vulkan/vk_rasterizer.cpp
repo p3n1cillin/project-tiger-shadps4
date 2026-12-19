@@ -997,6 +997,9 @@ void Rasterizer::DispatchIndirect(VAddr address, u32 offset, u32 size) {
 }
 
 void Rasterizer::FlushPeriodically() {
+    if (D1Fault::Step()) {
+        scheduler.Finish();
+    }
     if (submit_draw_interval == 0) {
         return;
     }

@@ -112,6 +112,10 @@ void OnResult(vk::Result result, const Instance& instance) {
             }
         }
     }
+    const u32 made = ring_next.load(std::memory_order_relaxed);
+    for (u32 i = 1; i <= 3 && i <= made; ++i) {
+        Describe(text, i == 1 ? "  newest " : "  before that ", ring[(made - i) % RingSize]);
+    }
     LOG_CRITICAL(Render_Vulkan, "Device lost.\n{}", text);
     std::strncpy(Common::d1_gpu_fault_report, text.c_str(),
                  sizeof(Common::d1_gpu_fault_report) - 1);

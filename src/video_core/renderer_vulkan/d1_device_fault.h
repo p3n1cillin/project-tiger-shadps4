@@ -51,9 +51,19 @@ inline std::atomic<bool> checkpoints_supported{false};
 inline bool Enabled() {
     static const bool on = [] {
         const char* v = std::getenv("D1_GPU_FAULT");
-        return v && v[0] == '1';
+        return v && (v[0] == '1' || v[0] == '2');
     }();
     return on && checkpoints_supported.load(std::memory_order_relaxed);
+}
+
+/// D1_GPU_FAULT=2: wait for the GPU before every draw and dispatch, so the newest record is the one
+/// that lost the device. Very slow.
+inline bool Step() {
+    static const bool on = [] {
+        const char* v = std::getenv("D1_GPU_FAULT");
+        return v && v[0] == '2';
+    }();
+    return on;
 }
 
 /// The vertex buffers the next Record takes (set by the draw's vertex buffer binding).
