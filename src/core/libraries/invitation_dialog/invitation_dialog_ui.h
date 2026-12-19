@@ -62,6 +62,9 @@ class InvitationDialogUi final : public ImGui::Layer {
     std::shared_ptr<PendingAccept> pending_accept;
     std::shared_ptr<PendingSend> pending_send;
 
+    // Sends to the picked or app-fixed recipients on a worker thread (pending_send).
+    void StartSend();
+
 public:
     explicit InvitationDialogUi(CommonDialog::Status* status = nullptr,
                                 DialogState* state = nullptr);
