@@ -113,7 +113,7 @@ bool InstallD1Detour(u64 site_vaddr, std::span<const u8> span, D1DetourCallback 
                      bool callback_after = false);
 
 /// D1: the register a null-guard tests.
-enum class D1NullGuardReg { Rdi, Rcx };
+enum class D1NullGuardReg { Rdi, Rcx, Rsi };
 
 /// D1: like InstallD1NullRdiSkip but tests `reg`. The span may also end in a relative unconditional
 /// jmp (not relocated): the non-null path then runs the earlier span instructions and continues at
