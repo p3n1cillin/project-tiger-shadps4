@@ -8,6 +8,10 @@
 // destination is refused. B may be 127.0.0.1 only with D1_NET_HOST_PORTS, the host ports the guest
 // may reach; guest connects, sends and binds on 127.0.0.1 outside that list are refused. The
 // address and name rules here are pure: no socket calls.
+//
+// Peers: with D1_NET_SELF=10.78.x.y this game has an address of its own, next to V (the servers'),
+// and any other 10.78.x.y is another player's game. On the host each is 127.78.x.y, so the games
+// on one PC reach each other directly and a relay can stand in for a game elsewhere.
 
 #pragma once
 
@@ -40,6 +44,10 @@ struct Config {
     u32 relay = 0; // B, host byte order
     u32 guest = 0; // V
     u32 bind = 0;  // G: where guest binds go on the host
+    u32 self = 0;  // D1_NET_SELF: this game's own address among the players, 0 without one
+    // The players on the host; D1_NET_PEER_NET=127.n.0.0 moves them, for two relayed games on one
+    // PC.
+    u32 peer_net = 0x7f4e0000; // PeerHostNet
     std::unordered_set<std::string> names;
     std::string error;              // why FailClosed
     size_t ignored_hosts_lines = 0; // D1_NET_HOSTS lines that could not be used
@@ -52,6 +60,11 @@ inline constexpr u32 LoopbackAddress = 0x7f000001;
 inline constexpr size_t MaxHostPorts = 16;
 inline constexpr u16 RelayShadnetPort = 31313; // the relay's role-1 listener, never a guest bind
 inline constexpr const char* DefaultGuestAddress = "10.77.0.2";
+inline constexpr u32 PeerNetMask = 0xffff0000;
+inline constexpr u32 PeerGuestNet = 0x0a4e0000; // 10.78.0.0/16, what the games see
+inline constexpr u32 PeerHostNet = 0x7f4e0000;  // 127.78.0.0/16, the same players on the host
+// Tells the server this game's D1_NET_SELF: no connection it sees carries it.
+inline constexpr const char* SelfHeader = "X-D1-Net-Self";
 
 std::optional<u32> ParseIpv4(std::string_view text);
 std::string FormatIpv4(u32 address);
@@ -74,7 +87,10 @@ Config BuildConfig(const std::optional<std::string>& contained,
                    const std::optional<std::string>& guest_ip, bool hosts_set,
                    const std::optional<std::string>& hosts_text,
                    const std::optional<std::string>& low_port_offset = std::nullopt,
-                   const std::optional<std::string>& host_ports = std::nullopt);
+                   const std::optional<std::string>& host_ports = std::nullopt,
+                   const std::optional<std::string>& self = std::nullopt);
+// The address the game is told is its own: D1_NET_SELF, else V.
+u32 OwnAddress(const Config& config);
 std::string StartupMessage(const Config& config);
 // True when the config has no host port list, or the (host byte order) port is in it.
 bool HostPortAllowed(const Config& config, u16 port);
