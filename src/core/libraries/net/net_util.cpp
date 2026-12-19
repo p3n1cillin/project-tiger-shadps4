@@ -385,7 +385,7 @@ bool NetUtilInternal::RetrieveIp() {
         if (contained.mode != Core::Net::D1Contained::Mode::Contained) {
             return false;
         }
-        ip = Core::Net::D1Contained::FormatIpv4(contained.guest);
+        ip = Core::Net::D1Contained::FormatIpv4(Core::Net::D1Contained::OwnAddress(contained));
         LOG_INFO(Lib_Net, "local ip {} (contained network)", ip);
         return true;
     }

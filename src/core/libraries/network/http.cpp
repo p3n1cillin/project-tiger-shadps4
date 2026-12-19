@@ -924,6 +924,11 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
             host_header && !headers.contains("Host")) {
             headers.emplace("Host", *host_header);
         }
+        // D1 FORK-LOCAL: only in the contained network, where every host is the project's servers.
+        if (const auto& contained = Core::Net::D1Contained::Active(); contained.self != 0) {
+            headers.emplace(Core::Net::D1Contained::SelfHeader,
+                            Core::Net::D1Contained::FormatIpv4(contained.self));
+        }
 
         const char* body_ptr =
             plan.body.empty() ? "" : reinterpret_cast<const char*>(plan.body.data());

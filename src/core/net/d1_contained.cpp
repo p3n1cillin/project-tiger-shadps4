@@ -161,7 +161,7 @@ Config LoadFromEnvironment() {
     const auto low_port_offset = Getenv("D1_NET_LOW_PORT_OFFSET");
     const auto host_ports = Getenv("D1_NET_HOST_PORTS");
     Config config = BuildConfig(contained, guest_ip, hosts_path.has_value(), hosts_text,
-                                low_port_offset, host_ports);
+                                low_port_offset, host_ports, Getenv("D1_NET_SELF"));
     if (config.mode == Mode::Contained) {
         Emit(LogLevel::Info, StartupMessage(config));
         if (config.low_port_offset != 0) {
@@ -303,7 +303,8 @@ Config BuildConfig(const std::optional<std::string>& contained,
                    const std::optional<std::string>& guest_ip, bool hosts_set,
                    const std::optional<std::string>& hosts_text,
                    const std::optional<std::string>& low_port_offset,
-                   const std::optional<std::string>& host_ports) {
+                   const std::optional<std::string>& host_ports,
+                   const std::optional<std::string>& self) {
     Config config;
     if (!contained) {
         return config; // not set at all: off. Set but blank is an error.
@@ -362,6 +363,16 @@ Config BuildConfig(const std::optional<std::string>& contained,
     config.relay = *relay;
     config.guest = *guest;
     config.bind = *relay == LoopbackAddress ? LoopbackAddress : BindAddressFor(*relay);
+    if (self && !Trim(*self).empty()) {
+        const auto own = ParseIpv4(Trim(*self));
+        if (!own || (*own & PeerNetMask) != PeerGuestNet || (*own & ~PeerNetMask) == 0 ||
+            (*relay & PeerNetMask) == PeerHostNet) {
+            config.error = "D1_NET_SELF=" + *self + " is not an address in 10.78.0.0/16";
+            return config;
+        }
+        config.self = *own;
+        config.bind = PeerHostNet | (*own & ~PeerNetMask);
+    }
     if (hosts_text) {
         for (std::string& name : ParseHostsFile(*hosts_text, &config.ignored_hosts_lines)) {
             config.names.insert(std::move(name));
@@ -372,9 +383,10 @@ Config BuildConfig(const std::optional<std::string>& contained,
 }
 
 std::string StartupMessage(const Config& config) {
-    std::string message = "D1 contained network: " + FormatIpv4(config.guest) + " -> " +
-                          FormatIpv4(config.relay) + ", " + std::to_string(config.names.size()) +
-                          " names, everything else refused";
+    std::string message =
+        "D1 contained network: " + FormatIpv4(config.guest) + " -> " + FormatIpv4(config.relay) +
+        ", " + (config.self != 0 ? "this game is " + FormatIpv4(config.self) + ", " : "") +
+        std::to_string(config.names.size()) + " names, everything else refused";
     if (config.has_host_ports) {
         message += ", host ports only:";
         for (size_t i = 0; i < config.host_ports.size(); ++i) {
@@ -382,6 +394,10 @@ std::string StartupMessage(const Config& config) {
         }
     }
     return message;
+}
+
+u32 OwnAddress(const Config& config) {
+    return config.self != 0 ? config.self : config.guest;
 }
 
 bool HostPortAllowed(const Config& config, u16 port) {
@@ -418,6 +434,10 @@ bool TranslateDestination(const Config& config, const sockaddr* addr, socklen_t 
     u16 port;
     if (config.mode != Mode::Contained || !Ipv4Address(addr, len, &ip, &port)) {
         return false;
+    }
+    if (config.self != 0 && (ip & PeerNetMask) == PeerGuestNet) {
+        MakeIpv4(PeerHostNet | (ip & ~PeerNetMask), port, out, out_len);
+        return true;
     }
     if (ip == config.guest) {
         // D1 FORK-LOCAL: Linux keeps ports below 1024 for root, so under Wine/Proton the relay
@@ -462,7 +482,7 @@ bool TranslateBind(const Config& config, const sockaddr* addr, socklen_t len, so
         config.has_host_ports) {
         return false;
     }
-    if (ip == 0 || ip == config.guest) {
+    if (ip == 0 || ip == OwnAddress(config)) {
         MakeIpv4(config.bind, port, out, out_len);
         return true;
     }
@@ -484,6 +504,9 @@ void TranslateToGuest(const Config& config, sockaddr* addr, socklen_t len, bool 
     }
     if (ip == config.bind && bound_any) {
         reinterpret_cast<sockaddr_in*>(addr)->sin_addr.s_addr = htonl(0);
+    } else if (config.self != 0 && (ip & PeerNetMask) == PeerHostNet) {
+        reinterpret_cast<sockaddr_in*>(addr)->sin_addr.s_addr =
+            htonl(PeerGuestNet | (ip & ~PeerNetMask));
     } else if (ip == config.relay || ip == config.bind) {
         auto* in = reinterpret_cast<sockaddr_in*>(addr);
         in->sin_addr.s_addr = htonl(config.guest);
