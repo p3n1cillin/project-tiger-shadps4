@@ -284,6 +284,10 @@ public:
         return features.tessellationShader;
     }
 
+    bool IsDeviceFaultSupported() const {
+        return device_fault;
+    }
+
     /// Returns true when the shaderSubgroupClock feature of
     /// VK_KHR_shader_clock is supported.
     bool IsShaderSubgroupClockSupported() const {
@@ -558,6 +562,8 @@ private:
     bool image_2d_view_of_3d{};
     bool image_view_min_lod{};
     bool shader_clock{};
+    bool device_fault{};
+    bool nv_checkpoints{};
     bool supports_memory_budget{};
     bool supports_block_texel_view{};
     u64 total_memory_budget{};
