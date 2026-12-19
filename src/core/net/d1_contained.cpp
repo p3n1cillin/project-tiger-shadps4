@@ -162,6 +162,11 @@ Config LoadFromEnvironment() {
     const auto host_ports = Getenv("D1_NET_HOST_PORTS");
     Config config = BuildConfig(contained, guest_ip, hosts_path.has_value(), hosts_text,
                                 low_port_offset, host_ports, Getenv("D1_NET_SELF"));
+    const auto peer_net = ParseIpv4(Getenv("D1_NET_PEER_NET").value_or(""));
+    if (config.self != 0 && peer_net && (*peer_net >> 24) == 127 && (*peer_net & 0xffff) == 0) {
+        config.peer_net = *peer_net;
+        config.bind = *peer_net | (config.self & ~PeerNetMask);
+    }
     if (config.mode == Mode::Contained) {
         Emit(LogLevel::Info, StartupMessage(config));
         if (config.low_port_offset != 0) {
@@ -436,7 +441,7 @@ bool TranslateDestination(const Config& config, const sockaddr* addr, socklen_t 
         return false;
     }
     if (config.self != 0 && (ip & PeerNetMask) == PeerGuestNet) {
-        MakeIpv4(PeerHostNet | (ip & ~PeerNetMask), port, out, out_len);
+        MakeIpv4(config.peer_net | (ip & ~PeerNetMask), port, out, out_len);
         return true;
     }
     if (ip == config.guest) {
@@ -504,7 +509,7 @@ void TranslateToGuest(const Config& config, sockaddr* addr, socklen_t len, bool 
     }
     if (ip == config.bind && bound_any) {
         reinterpret_cast<sockaddr_in*>(addr)->sin_addr.s_addr = htonl(0);
-    } else if (config.self != 0 && (ip & PeerNetMask) == PeerHostNet) {
+    } else if (config.self != 0 && (ip & PeerNetMask) == config.peer_net) {
         reinterpret_cast<sockaddr_in*>(addr)->sin_addr.s_addr =
             htonl(PeerGuestNet | (ip & ~PeerNetMask));
     } else if (ip == config.relay || ip == config.bind) {

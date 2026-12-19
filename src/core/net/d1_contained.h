@@ -45,6 +45,9 @@ struct Config {
     u32 guest = 0; // V
     u32 bind = 0;  // G: where guest binds go on the host
     u32 self = 0;  // D1_NET_SELF: this game's own address among the players, 0 without one
+    // The players on the host; D1_NET_PEER_NET=127.n.0.0 moves them, for two relayed games on one
+    // PC.
+    u32 peer_net = 0x7f4e0000; // PeerHostNet
     std::unordered_set<std::string> names;
     std::string error;              // why FailClosed
     size_t ignored_hosts_lines = 0; // D1_NET_HOSTS lines that could not be used
