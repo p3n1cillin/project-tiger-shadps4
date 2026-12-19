@@ -159,6 +159,19 @@ constexpr std::array<u8, 14> HandleSlotLoopNext = {
     0xE8, 0x26, 0xA6, 0xE9, 0xFF, // call 0x1d11a0
 };
 
+// The content mask of a slice set, by id (0x345860). An id with no registered record gives a null
+// page, and the read faults at 0x8 (the Ishtar Collective and Gate Lord load crashes). Both callers
+// already treat "no slice set" (-1) without calling here; an empty mask is what one uses for it.
+constexpr u64 SliceMaskSite = 0x3458D3;
+constexpr u64 SliceMaskSkip = 0x3458E8;
+constexpr std::array<u8, 5> SliceMaskSpan = {0x48, 0x23, 0x7C, 0x06, 0x08}; // and rdi,[rsi+rax+8]
+constexpr std::array<u8, 16> SliceMaskNext = {
+    0x48, 0x01, 0xC6,             // add rsi, rax
+    0x48, 0x29, 0xFE,             // sub rsi, rdi
+    0x48, 0x8B, 0x44, 0x31, 0x04, // mov rax, [rcx+rsi+4]
+    0x48, 0x8B, 0x54, 0x31, 0x0C, // mov rdx, [rcx+rsi+12]
+};
+
 constexpr u64 HandleSlotObjSite = 0xD2348;
 constexpr u64 HandleSlotObjSkip = 0xD234D;
 constexpr std::array<u8, 5> HandleSlotObjSpan = {0x8B, 0x51, 0x0C, 0xEB,
@@ -208,6 +221,7 @@ std::atomic<int> g_sparrow_logs{0};
 std::atomic<int> g_entity_bucket_logs{0};
 std::atomic<int> g_handle_slot_loop_logs{0};
 std::atomic<int> g_handle_slot_obj_logs{0};
+std::atomic<int> g_slice_mask_logs{0};
 alignas(16) std::array<u8, 0x40> g_stale_node_sink{}; // D1: zeroed node, flag byte +0x28 != 1
 std::atomic<int> g_stale_node_logs{0};
 alignas(16) u32 g_unhook_sink = 0xFFFFFFFF; // D1: the invalid handle the function rejects on entry
@@ -257,6 +271,18 @@ void PS4_SYSV_ABI OnHandleSlotNull2(D1DetourRegisters*, u64) {
         g_handle_slot_obj_logs.fetch_add(1, std::memory_order_relaxed) < 5) {
         LOG_WARNING(Core, "D1 handle-slot guard: null object at eboot+0xd2348; taking the "
                           "no-object path");
+    }
+}
+
+void PS4_SYSV_ABI OnSliceMaskNull(D1DetourRegisters* regs, u64) {
+    regs->rax = 0;
+    regs->rdx = 0;
+    if (g_slice_mask_logs.load(std::memory_order_relaxed) < 5 &&
+        g_slice_mask_logs.fetch_add(1, std::memory_order_relaxed) < 5) {
+        LOG_WARNING(Core,
+                    "D1 slice-mask guard: slice set {:#x} is not registered (eboot+0x3458d3); "
+                    "empty mask",
+                    Read<u32>(regs->rbp - 0x28));
     }
 }
 
@@ -656,6 +682,20 @@ void Install() {
         } else {
             LOG_INFO(Core, "D1 handle-slot guard: null objects at eboot+0xd2348 take the "
                            "path at eboot+0xd234d");
+        }
+    }
+    const char* sm = std::getenv("D1_SLICE_MASK_GUARD");
+    if (sm == nullptr || std::strcmp(sm, "0") != 0) {
+        const auto* next = reinterpret_cast<const u8*>(MemoryPatcher::g_eboot_address +
+                                                       SliceMaskSite + SliceMaskSpan.size());
+        if (std::memcmp(next, SliceMaskNext.data(), SliceMaskNext.size()) != 0 ||
+            !InstallD1NullRegSkip(SliceMaskSite, SliceMaskSpan, SliceMaskSkip, D1NullGuardReg::Rsi,
+                                  OnSliceMaskNull)) {
+            LOG_ERROR(Core, "D1 slice-mask guard: 56578 site eboot+0x3458d3 was not found; "
+                            "left alone");
+        } else {
+            LOG_INFO(Core, "D1 slice-mask guard: unregistered slice sets at eboot+0x3458d3 have "
+                           "an empty mask");
         }
     }
     const char* cg = std::getenv("D1_CAST_OUT_GUARD");
