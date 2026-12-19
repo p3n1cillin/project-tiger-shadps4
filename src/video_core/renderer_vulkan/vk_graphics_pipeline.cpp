@@ -443,10 +443,17 @@ void GraphicsPipeline::GetVertexInputs(
         const auto& attrib = fetch_shader.attributes[semantic];
         const auto step_rate = attrib.GetStepRate();
         const auto buffer = d1_sharps ? d1_sharps[semantic] : attrib.GetSharp(vs_info);
+        // An attribute the mesh does not have is an empty V#, which reads as zero. Its buffer is bound
+        // as null and reads the same, but the format must be a real one: an undefined one loses the
+        // device (d1: gloves with a glow node).
+        auto format = LiverpoolToVK::SurfaceFormat(buffer.GetDataFmt(), buffer.GetNumberFmt());
+        if (format == vk::Format::eUndefined) {
+            format = vk::Format::eR32G32B32A32Sfloat;
+        }
         attributes.push_back(Attribute{
             .location = semantic,
             .binding = semantic,
-            .format = LiverpoolToVK::SurfaceFormat(buffer.GetDataFmt(), buffer.GetNumberFmt()),
+            .format = format,
             .offset = 0,
         });
         bindings.push_back(Binding{
