@@ -15,6 +15,7 @@
 #include "common/logging/log.h"
 #include "common/thread.h"
 #include "imgui/renderer/texture_manager.h"
+#include "video_core/renderer_vulkan/d1_device_fault.h"
 #include "video_core/renderer_vulkan/d1_draw_perf.h"
 #include "video_core/renderer_vulkan/d1_proc_profile.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -401,6 +402,7 @@ void Scheduler::SubmitExecution(SubmitInfo& info) {
     ImGui::Core::TextureManager::Submit();
     D1DrawPerf::Count(D1DrawPerf::Counter::Submits);
     auto submit_result = instance.GetGraphicsQueue().submit(submit_info, info.fence);
+    D1Fault::OnResult(submit_result, instance);
     ASSERT_MSG(submit_result != vk::Result::eErrorDeviceLost, "Device lost during submit");
 
     work_semaphore.Refresh();

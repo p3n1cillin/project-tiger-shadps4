@@ -17,6 +17,7 @@
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/buffer_cache/buffer_cache.h"
 #include "video_core/page_manager.h"
+#include "video_core/renderer_vulkan/d1_device_fault.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
@@ -1296,12 +1297,35 @@ void TextureCache::RefreshImage(Image& image) {
 
     const auto [in_buffer, in_offset] =
         buffer_cache.ObtainBufferForImage(image.info.guest_address, image.info.guest_size);
+    if (Vulkan::D1Fault::Step()) {
+        const auto& i = image.info;
+        auto& out = Vulkan::D1Fault::upload;
+        out = fmt::format("  before the upload of {:#x} size {:#x} {} {}x{}x{} pitch {} layers {} "
+                          "tiling {} from {:#x}\n",
+                          i.guest_address, i.guest_size, vk::to_string(i.pixel_format),
+                          i.size.width, i.size.height, i.size.depth, i.pitch, i.resources.layers,
+                          u32(i.tile_mode), in_offset);
+        for (const auto& mip : i.mips_layout) {
+            out += fmt::format("    mip pitch {} height {} size {:#x} at {:#x}\n", mip.pitch,
+                               mip.height, mip.size, mip.offset);
+        }
+        scheduler.Finish();
+        out.replace(2, 6, "detile");
+    }
     const auto [buffer, offset] = tile_manager.DetileImage(in_buffer, in_offset, image.info);
     for (auto& copy : image_copies) {
         copy.bufferOffset += offset;
     }
+    if (Vulkan::D1Fault::Step()) {
+        scheduler.Finish();
+        Vulkan::D1Fault::upload.replace(2, 6, "copyin");
+    }
 
     runtime.UploadImage(&image, buffer, image_copies);
+    if (Vulkan::D1Fault::Step()) {
+        scheduler.Finish();
+        Vulkan::D1Fault::upload.clear();
+    }
 }
 
 vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sharp,
