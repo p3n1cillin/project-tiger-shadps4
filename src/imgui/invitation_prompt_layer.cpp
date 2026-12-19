@@ -44,6 +44,7 @@ std::deque<Prompt> g_prompts;
 bool g_focused = false;
 bool g_capture_held = false;
 float g_back_held_secs = 0.0f;
+float g_answer_held_secs = 0.0f; // D1 FORK-LOCAL: Y or N, the keyboard's answer
 
 class InvitationPromptUI final : public ImGui::Layer {
 public:
@@ -176,6 +177,19 @@ void InvitationPromptUI::Draw() {
         }
     }
 
+    // D1 FORK-LOCAL: with the mouse held by the game the buttons can't be clicked, so a held Y or N
+    // answers the oldest prompt.
+    const bool yes = ImGui::IsKeyDown(ImGuiKey_Y);
+    if (yes != ImGui::IsKeyDown(ImGuiKey_N) && snapshot.front().state == State::Waiting) {
+        const float before = g_answer_held_secs;
+        g_answer_held_secs += ImGui::GetIO().DeltaTime;
+        if (before < kFocusHoldSeconds && g_answer_held_secs >= kFocusHoldSeconds) {
+            yes ? RunAccept(snapshot.front()) : RunDecline(snapshot.front());
+        }
+    } else {
+        g_answer_held_secs = 0.0f;
+    }
+
     auto& io = ImGui::GetIO();
     const float scale = io.DisplaySize.x / 1920.0f;
     const float width = 440.0f * scale;
@@ -229,8 +243,9 @@ void InvitationPromptUI::Draw() {
         const char* focused_hint = EmulatorSettings.IsCircleEnter()
                                        ? "D-Pad: select   ○: confirm   ✕/Esc: back to game"
                                        : "D-Pad: select   ✕: confirm   ○/Esc: back to game";
-        ImGui::TextDisabled("%s",
-                            g_focused ? focused_hint : "Hold Share/Back to respond, or click");
+        ImGui::TextDisabled("%s", g_focused
+                                      ? focused_hint
+                                      : "Hold Y to accept, N to decline (pad: hold Share/Back)");
     }
     ImGui::End();
 }

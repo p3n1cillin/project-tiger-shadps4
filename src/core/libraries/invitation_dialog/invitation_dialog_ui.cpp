@@ -18,6 +18,7 @@
 #include "core/libraries/np/np_web_api/np_web_api.h"
 #include "core/libraries/system/commondialog.h"
 #include "imgui/imgui_std.h"
+#include "imgui/shadnet_notifications_layer.h"
 
 static constexpr ImVec2 BUTTON_SIZE{130.0f, 30.0f};
 
@@ -71,6 +72,42 @@ void InvitationDialogUi::Finish(Result result) {
     RemoveLayer(this);
 }
 
+void InvitationDialogUi::StartSend() {
+    // USERENABLE: send the npids the user picked. USERDISABLE: send the app-fixed
+    // list resolved at Open -- online IDs (non-A) or account IDs (A); only one is set.
+    // Resolve recipients: online IDs (picker or non-A fixed list) and/or account IDs
+    // (A fixed list). Only one form is populated per dialog.
+    std::vector<std::string> sent_npids;
+    if (state->user_editable) {
+        sent_npids = state->selected_npids;
+    } else {
+        for (const auto& oid : state->online_ids) {
+            size_t n = 0;
+            while (n < sizeof(oid.data) && oid.data[n] != '\0') {
+                n++;
+            }
+            sent_npids.emplace_back(oid.data, n);
+        }
+    }
+    std::vector<std::string> to = sent_npids;
+    for (const auto id : state->account_ids) {
+        to.push_back(std::to_string(id));
+    }
+    auto pending = std::make_shared<PendingSend>();
+    pending->sent_npids = sent_npids;
+    pending->sent_account_ids = state->account_ids;
+    pending_send = pending;
+    const s32 uid = static_cast<s32>(state->user_id);
+    const std::string session_id = state->session_id;
+    const std::string message = state->message;
+    std::thread([pending, uid, session_id, to, message]() {
+        const bool ok = Libraries::Np::NpHandler::GetInstance().SendSessionInvitation(
+            uid, session_id, to, message);
+        pending->success.store(ok, std::memory_order_release);
+        pending->done.store(true, std::memory_order_release);
+    }).detach();
+}
+
 void InvitationDialogUi::Draw() {
     using namespace ImGui;
     if (pending_accept && pending_accept->done.load(std::memory_order_acquire)) {
@@ -103,12 +140,26 @@ void InvitationDialogUi::Draw() {
                 state->sent_online_ids = std::move(finished->sent_npids);
                 state->sent_account_ids = std::move(finished->sent_account_ids);
             }
+            if (!state->user_editable) { // D1 FORK-LOCAL: there was no dialog to show the result
+                ImGui::ShadNetNotify::Push(ImGui::ShadNetNotify::Kind::Info,
+                                           ok ? "Invitation sent"
+                                              : "Could not send the invitation");
+            }
             Finish(Result::OK);
             return;
         }
     }
 
     if (status == nullptr || *status != Status::RUNNING || state == nullptr) {
+        return;
+    }
+    // D1 FORK-LOCAL: the game already chose who to invite (the roster's "Invite to Fireteam"), so
+    // there is nothing to ask: send it and draw no dialog.
+    if (state->mode == ORBIS_INVITATION_DIALOG_MODE_SEND && !state->user_editable &&
+        !(state->online_ids.empty() && state->account_ids.empty())) {
+        if (!pending_send) {
+            StartSend();
+        }
         return;
     }
     const auto& io = GetIO();
@@ -223,39 +274,7 @@ void InvitationDialogUi::Draw() {
             SetCursorPos({ws.x / 2.0f - BUTTON_SIZE.x - 10.0f, y});
             BeginDisabled(no_recipients || busy);
             if (Button(busy ? "Sending..." : "Send", BUTTON_SIZE)) {
-                // USERENABLE: send the npids the user picked. USERDISABLE: send the app-fixed
-                // list resolved at Open -- online IDs (non-A) or account IDs (A); only one is set.
-                // Resolve recipients: online IDs (picker or non-A fixed list) and/or account IDs
-                // (A fixed list). Only one form is populated per dialog.
-                std::vector<std::string> sent_npids;
-                if (state->user_editable) {
-                    sent_npids = state->selected_npids;
-                } else {
-                    for (const auto& oid : state->online_ids) {
-                        size_t n = 0;
-                        while (n < sizeof(oid.data) && oid.data[n] != '\0') {
-                            n++;
-                        }
-                        sent_npids.emplace_back(oid.data, n);
-                    }
-                }
-                std::vector<std::string> to = sent_npids;
-                for (const auto id : state->account_ids) {
-                    to.push_back(std::to_string(id));
-                }
-                auto pending = std::make_shared<PendingSend>();
-                pending->sent_npids = sent_npids;
-                pending->sent_account_ids = state->account_ids;
-                pending_send = pending;
-                const s32 uid = static_cast<s32>(state->user_id);
-                const std::string session_id = state->session_id;
-                const std::string message = state->message;
-                std::thread([pending, uid, session_id, to, message]() {
-                    const bool ok = Libraries::Np::NpHandler::GetInstance().SendSessionInvitation(
-                        uid, session_id, to, message);
-                    pending->success.store(ok, std::memory_order_release);
-                    pending->done.store(true, std::memory_order_release);
-                }).detach();
+                StartSend();
             }
             EndDisabled();
             if (first_render) {

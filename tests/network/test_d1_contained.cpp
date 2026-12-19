@@ -253,6 +253,42 @@ TEST(D1ContainedDestination, GuestAddressGoesToTheRelay) {
     EXPECT_EQ(out.sin_family, AF_INET);
 }
 
+// Two games on one PC: each has its own address and reaches the other's.
+TEST(D1ContainedPeers, EachGameHasItsOwnAddress) {
+    const auto build = [](const std::optional<std::string>& self) {
+        return BuildConfig("127.77.0.2", std::nullopt, true, Hosts, std::nullopt, std::nullopt,
+                           self);
+    };
+    const Config a = build("10.78.0.1");
+    ASSERT_EQ(a.mode, Mode::Contained);
+    EXPECT_EQ(OwnAddress(a), *ParseIpv4("10.78.0.1"));
+    EXPECT_EQ(OwnAddress(build(std::nullopt)), *ParseIpv4("10.77.0.2"));
+    for (const char* bad : {"10.77.0.2", "10.78.0.0", "127.78.0.1", "x"}) {
+        EXPECT_EQ(build(bad).mode, Mode::FailClosed) << bad;
+    }
+
+    sockaddr_in in{};
+    in.sin_family = AF_INET;
+    in.sin_port = htons(3074);
+    sockaddr_in out{};
+    const auto to = [&](const Config& c, const char* ip, bool bind) {
+        in.sin_addr.s_addr = htonl(*ParseIpv4(ip));
+        return Translate(c, in, &out, bind) ? FormatIpv4(ntohl(out.sin_addr.s_addr))
+                                            : std::string("refused");
+    };
+    EXPECT_EQ(to(a, "10.78.0.2", false), "127.78.0.2");
+    EXPECT_EQ(to(a, "10.77.0.2", false), "127.77.0.2");
+    EXPECT_EQ(to(a, "0.0.0.0", true), "127.78.0.1");
+    EXPECT_EQ(to(a, "10.78.0.1", true), "127.78.0.1");
+    EXPECT_EQ(to(a, "10.78.0.2", true), "refused");
+    EXPECT_EQ(to(build(std::nullopt), "10.78.0.2", false), "refused");
+
+    in.sin_addr.s_addr = htonl(*ParseIpv4("127.78.0.2"));
+    TranslateToGuest(a, reinterpret_cast<sockaddr*>(&in), sizeof(in), false);
+    EXPECT_EQ(FormatIpv4(ntohl(in.sin_addr.s_addr)), "10.78.0.2");
+    EXPECT_EQ(in.sin_port, htons(3074));
+}
+
 TEST(D1ContainedLowPort, ConfigParsing) {
     const auto build = [](const std::optional<std::string>& offset) {
         return BuildConfig("127.77.0.2", std::nullopt, false, std::nullopt, offset);
