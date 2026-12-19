@@ -53,6 +53,11 @@ const std::array<u8, 6>& NetUtilInternal::GetEthernetAddr() const {
 
 bool NetUtilInternal::RetrieveEthernetAddr() {
     std::scoped_lock lock{m_mutex};
+    // The game tells machines apart by this address, so two games on one PC each need their own.
+    if (const u32 self = Core::Net::D1Contained::Active().self; self != 0) {
+        ether_address = {0x02, 0x00, u8(self >> 24), u8(self >> 16), u8(self >> 8), u8(self)};
+        return true;
+    }
 #ifdef _WIN32
     std::vector<u8> adapter_infos(sizeof(IP_ADAPTER_INFO));
     ULONG size_infos = sizeof(IP_ADAPTER_INFO);
