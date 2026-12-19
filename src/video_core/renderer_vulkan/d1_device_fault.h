@@ -69,6 +69,8 @@ inline bool Step() {
 
 /// With Step(): what the newest graphics draw was given, one resource a line.
 inline std::string bindings;
+/// With Step(): the texture upload the GPU is being waited for, empty once it is done.
+inline std::string upload;
 
 /// The vertex buffers the next Record takes (set by the draw's vertex buffer binding).
 struct PendingVertices {
