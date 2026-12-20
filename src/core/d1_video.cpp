@@ -184,8 +184,8 @@ void ApplyResolution(const Resolution& res) {
     Write<u32>(0xB45A3, res.arena_mb << 20);
     // 0x8B6A70 gives the interface its canvas size. Its 1080p layout is chosen only for exactly
     // 1920 x 1080 (0x982310), and some nodes (the Director's Tower and events) sit at plain 1080p
-    // positions, so the canvas stays 1920 x 1080 and the game scales it to the render size. Only the
-    // interface's viewport (the call at 0x98147F) needs the render size, from a second copy at +16.
+    // positions, so the canvas stays 1920 x 1080 and the game scales it to the render size. Only
+    // the interface's viewport (the call at 0x98147F) needs the render size: a second copy, at +16.
     const auto canvas = [](u64 at, float width, float height) {
         Write<u16>(at, 0x07C7); // mov dword [rdi], width
         Write(at + 2, width);
