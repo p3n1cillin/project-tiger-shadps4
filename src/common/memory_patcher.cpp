@@ -229,6 +229,7 @@ void ApplyPatchesFromXML(std::filesystem::path path) {
 }
 
 void OnGameLoaded() {
+    Core::D1Build56578Signature(); // D1: read before anything below patches what it compares
     std::filesystem::path patch_dir = Common::FS::GetUserPath(Common::FS::PathType::PatchesDir);
     if (!patch_file.empty()) {
 
