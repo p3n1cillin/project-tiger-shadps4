@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -32,7 +33,15 @@
 #include <sys/sysctl.h>
 #endif
 
+#ifdef __LLVM_INSTR_PROFILE_GENERATE
+extern "C" int __llvm_profile_write_file(void);
+#endif
+
 int main(int argc, char* argv[]) {
+#ifdef __LLVM_INSTR_PROFILE_GENERATE
+    // A D1_PGO=generate build: the game ends through quick_exit, which skips the runtime's own hook.
+    std::at_quick_exit([] { __llvm_profile_write_file(); });
+#endif
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
 #endif

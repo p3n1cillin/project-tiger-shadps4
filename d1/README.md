@@ -49,6 +49,15 @@ environment when your tools are not in the default places, and builds Release wi
 the updater turned off (a lab binary must not reach the network by itself). The result is
 `build-d1\shadPS4.exe`.
 
+### The speed profile (profile-guided optimisation)
+
+The Windows builds are compiled with a recording of which code the game uses most,
+`d1/pgo/windows.profdata` (function names and counts of the emulator's own code, nothing of the game).
+A function that has changed since the recording is compiled as usual, so the profile never needs to match
+exactly; record a new one after large changes to the drawing code. To record: build with
+`-DD1_PGO=generate` using the same LLVM version as CI's clang-cl, play with `LLVM_PROFILE_FILE` set to a
+file name, close the game window, then `llvm-profdata merge -sparse -o d1/pgo/windows.profdata *.profraw`.
+
 ### Linux
 
 The fork's CI builds `d1` on Ubuntu 24.04 on every push and pull request, once with Clang 19
