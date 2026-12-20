@@ -1254,6 +1254,8 @@ set(VIDEO_CORE src/video_core/amdgpu/cb_db_extent.h
                src/video_core/buffer_cache/range_set.h
                src/video_core/buffer_cache/region_definitions.h
                src/video_core/buffer_cache/region_manager.h
+               src/video_core/renderer_vulkan/d1_async_pipelines.cpp
+               src/video_core/renderer_vulkan/d1_async_pipelines.h
                src/video_core/renderer_vulkan/d1_device_fault.cpp
                src/video_core/renderer_vulkan/d1_device_fault.h
                src/video_core/renderer_vulkan/d1_draw_perf.cpp
