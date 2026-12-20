@@ -71,6 +71,7 @@
 #include <string>
 #include <thread>
 
+#include "common/d1_serials.h"
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "common/path_util.h"
@@ -631,7 +632,7 @@ bool ImmediateActive() {
 
 void Install() {
     const bool env_on = Enabled();
-    if (!env_on || MemoryPatcher::g_game_serial != "CUSA00219") {
+    if (!env_on || !Core::IsSupportedD1Build()) {
         return;
     }
     // Check fixed-clock override BEFORE touching OuterDeadline: if still on, uncapping the
