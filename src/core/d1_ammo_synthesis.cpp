@@ -21,8 +21,9 @@
 namespace Core::D1AmmoSynthesis {
 namespace {
 
-// Build 56578. SendItemAction(bool instanced, u64 instance, s32 content, s32 held, dest) sends 402.
-// PlayerTick(component, ...) runs each tick; the component's +0x2C is the Guardian's entity handle.
+// Build 56578. SendItemAction(bool instanced, u64* instance, s32 content, s32 held, dest) sends
+// 402. PlayerTick(component, ...) runs each tick; the component's +0x2C is the Guardian's entity
+// handle.
 constexpr u64 SendItemAction = 0x5525E0, PlayerTick = 0x6B3AA0;
 // Both start with push rbp; mov rbp, rsp; push r15.
 constexpr std::array<u8, 6> Prologue = {0x55, 0x48, 0x89, 0xE5, 0x41, 0x57};
@@ -64,7 +65,7 @@ int AmmoKind(u16 content) {
 u64 Resolve(u32 handle) {
     const s32 high = static_cast<s32>(handle) >> 13;
     const u32 page = ((static_cast<u32>(high) >> 18) | 0x3FF) & static_cast<u32>(high);
-    const u64 entry = At<u64>(At<u64>(At<u64>(Eboot(HandlePages)))) + (static_cast<u64>(page) << 6);
+    const u64 entry = At<u64>(At<u64>(Eboot(HandlePages))) + (static_cast<u64>(page) << 6);
     const u64 slot = At<u64>(entry + 0x10) + (handle & 0x1FFF) * At<u32>(entry + 0x30);
     const u64 mask = static_cast<u64>(static_cast<s64>(At<s32>(entry + 0x34)));
     return slot - (mask & At<u64>(slot + 8));
@@ -117,7 +118,7 @@ bool Fill(u32 entity, u32 kind) {
 
 void PS4_SYSV_ABI OnItemAction(D1DetourRegisters* regs, u64) {
     const int kind = AmmoKind(static_cast<u16>(regs->rdx));
-    if ((regs->rdi & 0xFF) == 0 && regs->rsi == 0 && kind >= 0) {
+    if ((regs->rdi & 0xFF) == 0 && kind >= 0) {
         pending.fetch_or(1u << kind);
     }
 }

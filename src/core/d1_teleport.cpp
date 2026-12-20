@@ -173,12 +173,15 @@ bool Object(u64 base, u32 handle, u64& out) {
 
 // The player table lists the fireteam in join order, so a guest is not entry 0. An entry's +0x34 is
 // 0 for the player at this machine and -1 for everyone else (read in both games of a two-game run).
+// A lone player's can be -1 too (local servers, 20 Dec): the only Guardian in the table is ours.
 bool LocalPlayer(u64 base, u64& out) {
     constexpr u64 Stride = 0x2AF0, MaxPlayers = 16;
     u64 pool, data;
     if (base == 0 || !Read(base + PlayerPool, pool) || !Read(pool + 8, data) || data == 0) {
         return false;
     }
+    u64 only = 0;
+    u32 count = 0;
     for (u64 i = 0; i < MaxPlayers; ++i) {
         const u64 player = data + i * Stride;
         s32 controller;
@@ -190,8 +193,13 @@ bool LocalPlayer(u64 base, u64& out) {
             out = player;
             return true;
         }
+        if (unit != 0 && unit != 0xFFFFFFFF) {
+            only = player;
+            ++count;
+        }
     }
-    return false;
+    out = only;
+    return count == 1;
 }
 
 bool Facing(u64 unit, float& yaw) {
