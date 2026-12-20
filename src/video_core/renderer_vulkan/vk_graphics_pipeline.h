@@ -3,6 +3,10 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <boost/container/static_vector.hpp>
 #include <xxhash.h>
 
@@ -98,8 +102,16 @@ public:
                      std::span<const Shader::RuntimeInfo, MaxShaderStages> runtime_infos,
                      const Shader::Gcn::FetchShaderData* fetch_shader,
                      std::span<const vk::ShaderModule> modules, SerializationSupport& sdata,
-                     bool preloading);
+                     bool preloading, bool allow_async = false);
     ~GraphicsPipeline();
+
+    /// False while the driver is still building the pipeline on a worker thread.
+    bool IsReady() const noexcept {
+        return ready.load(std::memory_order_acquire);
+    }
+
+    /// Waits up to the given time for the pipeline; returns whether it is ready.
+    bool WaitReady(std::chrono::milliseconds timeout) const;
 
     const Shader::Gcn::FetchShaderData& GetFetchShader() const noexcept {
         return fetch_shader;
@@ -123,6 +135,9 @@ private:
 private:
     GraphicsPipelineKey key;
     Shader::Gcn::FetchShaderData fetch_shader{};
+    std::atomic<bool> ready{true};
+    mutable std::mutex ready_mutex;
+    mutable std::condition_variable ready_cv;
 };
 
 struct ClipDistanceShaderKey {
