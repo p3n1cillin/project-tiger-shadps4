@@ -184,10 +184,18 @@ void ApplyResolution(const Resolution& res) {
     Write<u32>(0xB45A3, res.arena_mb << 20);
     // 0x8B6A70 gives the interface its canvas size. Its 1080p layout is chosen only for exactly
     // 1920 x 1080 (0x982310), and some nodes (the Director's Tower and events) sit at plain 1080p
-    // positions, so the canvas stays 1920 x 1080 and the game scales it to the render size:
-    // mov dword [rdi], 1920.0f; mov dword [rsi], 1080.0f; ret.
-    Write(0x8B6A70, std::array<u8, 13>{0xC7, 0x07, 0x00, 0x00, 0xF0, 0x44, 0xC7, 0x06, 0x00, 0x00,
-                                       0x87, 0x44, 0xC3});
+    // positions, so the canvas stays 1920 x 1080 and the game scales it to the render size. Only the
+    // interface's viewport (the call at 0x98147F) needs the render size, from a second copy at +16.
+    const auto canvas = [](u64 at, float width, float height) {
+        Write<u16>(at, 0x07C7); // mov dword [rdi], width
+        Write(at + 2, width);
+        Write<u16>(at + 6, 0x06C7); // mov dword [rsi], height
+        Write(at + 8, height);
+        Write<u8>(at + 12, 0xC3); // ret
+    };
+    canvas(0x8B6A70, 1920.0f, 1080.0f);
+    canvas(0x8B6A80, static_cast<float>(res.width), static_cast<float>(res.height));
+    Write<s32>(0x98147F + 1, 0x8B6A80 - (0x98147F + 5));
     LOG_INFO(Lib_VideoOut, "D1 Video: render {}x{}, pool {} MB, arena {} MB", res.width, res.height,
              res.pool_mb, res.arena_mb);
 }
