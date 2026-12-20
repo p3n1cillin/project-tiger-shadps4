@@ -231,6 +231,9 @@ void Liverpool::Process(std::stop_token stoken) {
         }
 
         D1DrainExec(); // D1_GPU_SPLIT: everything submitted has run before idle or submit
+        if (rasterizer) {
+            rasterizer->OcclusionSettle(); // a submission without a label after its dumps
+        }
 
         if (submit_done) {
             VideoCore::EndCapture();
@@ -310,6 +313,16 @@ void Liverpool::D1DrainRecorder(PM4ItOpcode opcode, const void* header) {
 // register writes (forwarded), the three direct draws (forwarded), index and instance state,
 // control flow, cache flushes and the waits (the game's CPU satisfies them, or labels the decoder
 // writes after a drain). Everything else drains the execution thread first.
+// D1_OCCLUSION_QUEUE (default on): occlusion dumps run in order on the execution thread and are
+// written before the next label; 0 stops the decoder and waits for the GPU at each dump.
+static bool D1OcclusionQueue() {
+    static const bool on = [] {
+        const char* s = std::getenv("D1_OCCLUSION_QUEUE");
+        return s == nullptr || std::strcmp(s, "0") != 0;
+    }();
+    return on;
+}
+
 bool Liverpool::D1ExecMustDrain(PM4ItOpcode opcode, const void* header, bool queue_forwards) {
     if (opcode == PM4ItOpcode::Nop) {
         const auto* nop = reinterpret_cast<const PM4CmdNop*>(header);
@@ -361,10 +374,12 @@ bool Liverpool::D1ExecMustDrain(PM4ItOpcode opcode, const void* header, bool que
     case PM4ItOpcode::CondExec:
     case PM4ItOpcode::AcquireMem:
     case PM4ItOpcode::Rewind:
+    case PM4ItOpcode::SetPredication: // not emulated: nothing to wait for
         return false;
     case PM4ItOpcode::EventWrite:
         return reinterpret_cast<const PM4CmdEventWrite*>(header)->event_index.Value() ==
-               EventIndex::ZpassDone;
+                   EventIndex::ZpassDone &&
+               !(queue_forwards && D1OcclusionQueue()); // forwarded in order
     default:
         return true;
     }
@@ -1063,7 +1078,10 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                 break;
             }
             case PM4ItOpcode::SetPredication: {
-                LOG_WARNING(Render, "Unimplemented IT_SET_PREDICATION");
+                static bool logged = false; // about 20 a frame
+                if (!std::exchange(logged, true)) {
+                    LOG_WARNING(Render, "Unimplemented IT_SET_PREDICATION");
+                }
                 break;
             }
             case PM4ItOpcode::IndexType: {
@@ -1365,6 +1383,18 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                     regs.cp_strmout_cntl.offset_update_done = 1;
                     D1RegsWritten(regs.cp_strmout_cntl);
                 } else if (event->event_index.Value() == EventIndex::ZpassDone) {
+                    if (d1_exec && D1OcclusionQueue()) {
+                        if (event->event_type.Value() != EventType::PixelPipeStatDump) {
+                            break;
+                        }
+                        if (rasterizer && rasterizer->OcclusionOn()) {
+                            D1Exec([this, results = event->Address<u64*>()] {
+                                rasterizer->OcclusionDump(results, num_counter_pairs, true);
+                            });
+                            break;
+                        }
+                        D1DrainExec();
+                    }
                     if (event->event_type.Value() == EventType::PixelPipeStatDump && rasterizer &&
                         rasterizer->OcclusionDump(event->Address<u64*>(), num_counter_pairs)) {
                         // D1 (F51): real occlusion queries (D1_OCCLUSION=1).

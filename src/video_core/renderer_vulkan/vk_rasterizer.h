@@ -114,7 +114,11 @@ public:
 
     /// D1 (F51): a PixelPipeStatDump ZPASS_DONE event. Returns false when real occlusion queries
     /// are off (D1_OCCLUSION unset), and the caller writes its stand-in counter as before.
-    bool OcclusionDump(u64* results, u32 pairs);
+    /// With `queue` it is written by the next OcclusionSettle (D1_OCCLUSION_QUEUE).
+    bool OcclusionDump(u64* results, u32 pairs, bool queue = false);
+    bool OcclusionOn() const;
+    /// Writes the queued dumps, after one wait for the GPU.
+    void OcclusionSettle();
 
     PipelineCache& GetPipelineCache() {
         return pipeline_cache;
@@ -146,6 +150,7 @@ private:
     void OcclusionEnd(const Cmd& cmdbuf, bool began);
     struct Occlusion;
     std::unique_ptr<Occlusion> occlusion;
+    void OcclusionWrite(u64* results, u32 pairs, u32 first, u32 count);
 
     void PrepareRenderState(const GraphicsPipeline* pipeline);
     RenderState BeginRendering(const GraphicsPipeline* pipeline);

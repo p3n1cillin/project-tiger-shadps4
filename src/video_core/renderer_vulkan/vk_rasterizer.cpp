@@ -276,6 +276,14 @@ struct Rasterizer::Occlusion {
     u32 logged = 0;         // the first dumps' counts go to the log (warning level)
     u64 total = 0;          // samples counted, in dump order (deferred operations run in order)
     std::mutex mutex;
+    /// D1_OCCLUSION_QUEUE: dumps not written yet, in order (count 0 for a begin dump).
+    struct Dump {
+        u64* results;
+        u32 pairs;
+        u32 first;
+        u32 count;
+    };
+    std::vector<Dump> pending;
 };
 
 static bool D1Occlusion() {
@@ -1086,6 +1094,7 @@ void Rasterizer::Finish() {
 
 void Rasterizer::OnSubmit() {
     D1DrawPerf::SplitScope d1_split{D1DrawPerf::SplitCat::OnSubmit};
+    OcclusionSettle();
     buffer_cache.TickFrame();
     texture_cache.ProcessDownloadImages();
     texture_cache.RunGarbageCollector();
@@ -1094,6 +1103,7 @@ void Rasterizer::OnSubmit() {
 
 void Rasterizer::OnFence() {
     D1DrawPerf::SplitScope d1_split{D1DrawPerf::SplitCat::Fence};
+    OcclusionSettle(); // the label tells the game its dumps are there
     texture_cache.ProcessDownloadImages();
 }
 
@@ -1127,36 +1137,12 @@ void Rasterizer::OcclusionEnd(const Cmd& cmdbuf, bool began) {
     ++occlusion->in_flight;
 }
 
-bool Rasterizer::OcclusionDump(u64* results, u32 pairs) {
-    if (!occlusion) {
-        return false;
-    }
+bool Rasterizer::OcclusionOn() const {
+    return occlusion != nullptr;
+}
+
+void Rasterizer::OcclusionWrite(u64* results, u32 pairs, u32 first, u32 count) {
     static constexpr u64 ValidBit = 0x8000000000000000ULL;
-    // Destiny's dumps come in pairs (FUN_00f80ae0): the begin dump at the query's 16-byte-aligned
-    // address, the end dump at address + 8, and it reads only end - begin. So only the draws
-    // between a begin and its end are counted, and a begin dump (nothing counted since the last
-    // end) is written at once without waiting for the GPU: one wait per query instead of two, and
-    // no queries around the rest of the frame (about 3 ms a frame uncapped, runs gh22/gh23).
-    const bool is_end = (reinterpret_cast<uintptr_t>(results) & 8) != 0;
-    u32 first, count;
-    {
-        std::scoped_lock lk{occlusion->mutex};
-        occlusion->armed = !is_end;
-        first = occlusion->interval_first;
-        count = (occlusion->next + Occlusion::PoolSize - first) % Occlusion::PoolSize;
-        occlusion->interval_first = occlusion->next;
-        if (count == 0) {
-            results[0] = occlusion->total | ValidBit;
-            for (u32 i = 1; i < pairs; ++i) {
-                results[2 * i] = ValidBit;
-            }
-            return true;
-        }
-    }
-    // The game reads the dump right after it (lens flares, the tripmines' glare): a dump written
-    // later, by a deferred operation, read as "not yet valid" and every flare stayed hidden (run
-    // gh10, 8 November). So the draws before it are finished now and the count written at once.
-    scheduler.Finish();
     const vk::Device device = instance.GetDevice();
     const vk::QueryPool pool = *occlusion->pool;
     u64 samples = 0;
@@ -1178,7 +1164,7 @@ bool Rasterizer::OcclusionDump(u64* results, u32 pairs) {
     std::scoped_lock lk{occlusion->mutex};
     occlusion->in_flight -= std::min(occlusion->in_flight, count);
     occlusion->total += samples;
-    if (occlusion->logged < 40) {
+    if (count != 0 && occlusion->logged < 40) {
         ++occlusion->logged;
         LOG_WARNING(Render_Vulkan, "D1_OCCLUSION dump: {} draws, {} samples (precise {})", count,
                     samples, occlusion->precise);
@@ -1187,7 +1173,54 @@ bool Rasterizer::OcclusionDump(u64* results, u32 pairs) {
     for (u32 i = 1; i < pairs; ++i) {
         results[2 * i] = ValidBit;
     }
+}
+
+bool Rasterizer::OcclusionDump(u64* results, u32 pairs, bool queue) {
+    if (!occlusion) {
+        return false;
+    }
+    // Destiny's dumps come in pairs (FUN_00f80ae0): the begin dump at the query's 16-byte-aligned
+    // address, the end dump at address + 8, and it reads only end - begin. So only the draws
+    // between a begin and its end are counted, and a begin dump (nothing counted since the last
+    // end) needs no wait for the GPU: one wait per query instead of two, and no queries around the
+    // rest of the frame (about 3 ms a frame uncapped, runs gh22/gh23).
+    const bool is_end = (reinterpret_cast<uintptr_t>(results) & 8) != 0;
+    u32 first, count;
+    {
+        std::scoped_lock lk{occlusion->mutex};
+        occlusion->armed = !is_end;
+        first = occlusion->interval_first;
+        count = (occlusion->next + Occlusion::PoolSize - first) % Occlusion::PoolSize;
+        occlusion->interval_first = occlusion->next;
+    }
+    if (queue) {
+        // D1_OCCLUSION_QUEUE: written before the next label, as the hardware does: one GPU wait
+        // for all the queries of a pass rather than one each.
+        occlusion->pending.push_back({results, pairs, first, count});
+        return true;
+    }
+    // The game reads the dump right after it (lens flares, the tripmines' glare): a dump written
+    // later, by a deferred operation, read as "not yet valid" and every flare stayed hidden (run
+    // gh10, 8 November). So the draws before it are finished now and the count written at once.
+    if (count != 0) {
+        scheduler.Finish();
+    }
+    OcclusionWrite(results, pairs, first, count);
     return true;
+}
+
+void Rasterizer::OcclusionSettle() {
+    if (!occlusion || occlusion->pending.empty()) {
+        return;
+    }
+    auto& pending = occlusion->pending;
+    if (std::ranges::any_of(pending, [](const auto& dump) { return dump.count != 0; })) {
+        scheduler.Finish();
+    }
+    for (const auto& dump : pending) {
+        OcclusionWrite(dump.results, dump.pairs, dump.first, dump.count);
+    }
+    pending.clear();
 }
 
 bool Rasterizer::BindResources(const Pipeline* pipeline) {
