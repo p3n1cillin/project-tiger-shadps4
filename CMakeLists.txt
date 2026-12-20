@@ -66,6 +66,27 @@ if (ARCHITECTURE STREQUAL "x86_64")
     add_compile_options(-march=x86-64-v3)
 endif()
 
+# Profile-guided optimisation (clang): "generate" builds an emulator that writes default_*.profraw on
+# exit; a path to a file merged from those with llvm-profdata builds the optimised one.
+set(D1_PGO "" CACHE STRING "Profile-guided optimisation: empty, generate, or a .profdata file")
+if (D1_PGO)
+    # Static functions by file name, without the folder: a profile fits a build made elsewhere.
+    add_compile_options("SHELL:-mllvm -static-func-full-module-prefix=false")
+endif()
+if (D1_PGO STREQUAL "generate")
+    add_compile_options(-fprofile-generate)
+    if (CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+        execute_process(COMMAND ${CMAKE_CXX_COMPILER} /clang:-print-runtime-dir
+                        OUTPUT_VARIABLE D1_CLANG_RT OUTPUT_STRIP_TRAILING_WHITESPACE)
+        link_directories(${D1_CLANG_RT})
+    else()
+        add_link_options(-fprofile-generate)
+    endif()
+elseif (D1_PGO)
+    add_compile_options(-fprofile-use=${D1_PGO} -Wno-profile-instr-unprofiled
+                        -Wno-profile-instr-out-of-date -Wno-backend-plugin)
+endif()
+
 cmake_host_system_information(RESULT PROC_INFO QUERY PROCESSOR_DESCRIPTION)
 
 message(STATUS "${PROC_INFO}")
