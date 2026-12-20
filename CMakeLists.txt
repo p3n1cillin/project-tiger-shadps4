@@ -1089,6 +1089,8 @@ set(CORE src/core/aerolib/stubs.cpp
 if (ARCHITECTURE STREQUAL "x86_64")
     set(CORE ${CORE}
              src/core/cpu_patches.cpp
+             src/core/d1_ammo_synthesis.cpp
+             src/core/d1_ammo_synthesis.h
              src/core/d1_frame_rate.cpp
              src/core/d1_frame_time.cpp
              src/core/d1_frame_time.h

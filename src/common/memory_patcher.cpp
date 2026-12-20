@@ -12,6 +12,7 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
+#include "core/d1_ammo_synthesis.h"
 #include "core/d1_frame_rate.h"
 #include "core/d1_frame_time.h"
 #include "core/d1_item_cap.h"
@@ -303,6 +304,7 @@ void OnGameLoaded() {
     Core::D1KbmPrompts::Install(); // D1 (Platinum Banner)
     Core::D1ItemCap::Install();
     Core::D1FrameRate::Install();
+    Core::D1AmmoSynthesis::Install();
     Core::D1FrameTime::Install();
     Core::D1Stability::Install();
     Core::D1Recoil::Install(); // D1: recoil above 30 fps (D1_RECOIL_FIX) and its probe
