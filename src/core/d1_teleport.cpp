@@ -171,6 +171,29 @@ bool Object(u64 base, u32 handle, u64& out) {
     return true;
 }
 
+// The player table lists the fireteam in join order, so a guest is not entry 0. An entry's +0x34 is
+// 0 for the player at this machine and -1 for everyone else (read in both games of a two-game run).
+bool LocalPlayer(u64 base, u64& out) {
+    constexpr u64 Stride = 0x2AF0, MaxPlayers = 16;
+    u64 pool, data;
+    if (base == 0 || !Read(base + PlayerPool, pool) || !Read(pool + 8, data) || data == 0) {
+        return false;
+    }
+    for (u64 i = 0; i < MaxPlayers; ++i) {
+        const u64 player = data + i * Stride;
+        s32 controller;
+        u32 unit;
+        if (!Read(player + 0x34, controller) || !Read(player + 0x644, unit)) {
+            return false;
+        }
+        if (controller == 0 && unit != 0) {
+            out = player;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Facing(u64 unit, float& yaw) {
     Vec3 f1, f2;
     if (!ReadVec3(unit + 0x230, f1) || !ReadVec3(unit + 0x3A0, f2)) {
@@ -199,11 +222,10 @@ std::string Perform(float metres) {
     if (base == 0) {
         return "no eboot base";
     }
-    u64 pool, data;
-    if (!Read(base + PlayerPool, pool) || !Read(pool + 8, data) || data == 0) {
+    u64 player;
+    if (!LocalPlayer(base, player)) {
         return "no player data (loading?)";
     }
-    const u64 player = data; // local player index 0
     u32 uh;
     if (!Read(player + 0x644, uh) || uh == 0 || uh == 0xFFFFFFFF) {
         return "no unit (loading?)";
@@ -281,8 +303,8 @@ bool ReadPlayer(float pos[3], float* yaw) {
         *yaw = std::nanf("");
     }
     const u64 base = MemoryPatcher::g_eboot_address;
-    u64 pool, player;
-    if (base == 0 || !Read(base + PlayerPool, pool) || !Read(pool + 8, player) || player == 0) {
+    u64 player;
+    if (!LocalPlayer(base, player)) {
         return false;
     }
     u32 uh;
