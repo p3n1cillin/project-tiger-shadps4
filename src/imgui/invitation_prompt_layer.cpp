@@ -15,7 +15,6 @@
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "imgui/imgui_layer.h"
 #include "imgui/invitation_prompt_layer.h"
-#include "imgui/renderer/imgui_core.h"
 #include "imgui/shadnet_notifications_layer.h"
 
 namespace ImGui::InvitationPrompt {
@@ -33,18 +32,17 @@ struct Prompt {
     std::string session_id;
     std::string from_npid;
     State state = State::Waiting;
+    double since = 0.0; // ImGui time it was first drawn
 };
 
-constexpr std::size_t kMaxPrompts = 4;    // oldest dropped beyond this
-constexpr float kFocusHoldSeconds = 0.6f; // hold Share/Back this long to focus the prompt
+constexpr std::size_t kMaxPrompts = 4; // oldest dropped beyond this
+constexpr float kHoldSeconds = 0.6f;   // hold a key or Share/Back this long to answer
+constexpr double kShownSeconds = 60.0; // then it goes, unanswered, as a console's notification does
 
 std::mutex g_mutex;
 std::deque<Prompt> g_prompts;
 
-bool g_focused = false;
-bool g_capture_held = false;
-float g_back_held_secs = 0.0f;
-float g_answer_held_secs = 0.0f; // D1 FORK-LOCAL: Y or N, the keyboard's answer
+float g_answer_held_secs = 0.0f;
 
 class InvitationPromptUI final : public ImGui::Layer {
 public:
@@ -83,11 +81,7 @@ void RunAccept(Prompt prompt) {
         const bool ok = Libraries::Np::NpHandler::GetInstance().AcceptSessionInvitation(
             prompt.user_id, prompt.invitation_id);
         Remove(prompt.invitation_id);
-        if (ok) {
-            ImGui::ShadNetNotify::Push(ImGui::ShadNetNotify::Kind::Info,
-                                       "Accepted " + prompt.from_npid +
-                                           "'s invitation, joining session");
-        } else {
+        if (!ok) {
             ImGui::ShadNetNotify::Push(ImGui::ShadNetNotify::Kind::Info,
                                        "Could not accept " + prompt.from_npid +
                                            "'s invitation (expired or already used)");
@@ -102,20 +96,6 @@ void RunDecline(Prompt prompt) {
                                                                          prompt.invitation_id);
         Remove(prompt.invitation_id);
     }).detach();
-}
-
-void SetFocused(bool focused) {
-    if (g_focused == focused) {
-        return;
-    }
-    g_focused = focused;
-    if (focused && !g_capture_held) {
-        ImGui::Core::AcquireGamepadInputCapture();
-        g_capture_held = true;
-    } else if (!focused && g_capture_held) {
-        ImGui::Core::ReleaseGamepadInputCapture();
-        g_capture_held = false;
-    }
 }
 
 } // namespace
@@ -143,109 +123,60 @@ void Register() {
 }
 
 void Unregister() {
-    SetFocused(false);
     ImGui::Layer::RemoveLayer(&g_layer);
 }
 
+// The console's part only: a notification in the corner. What follows an accepted invitation (the
+// fireteam, or the question whether to leave the current activity) is the game's own dialog.
 void InvitationPromptUI::Draw() {
-    std::vector<Prompt> snapshot;
+    Prompt prompt;
     {
         std::lock_guard lock(g_mutex);
-        snapshot.assign(g_prompts.begin(), g_prompts.end());
-    }
-
-    if (snapshot.empty()) {
-        SetFocused(false);
-        return;
-    }
-
-    if (!g_focused) {
-        if (ImGui::IsKeyDown(ImGuiKey_GamepadBack)) {
-            g_back_held_secs += ImGui::GetIO().DeltaTime;
-            if (g_back_held_secs >= kFocusHoldSeconds) {
-                g_back_held_secs = 0.0f;
-                SetFocused(true);
+        const double now = ImGui::GetTime();
+        while (!g_prompts.empty()) {
+            auto& p = g_prompts.front();
+            if (p.since == 0.0) {
+                p.since = now;
             }
-        } else {
-            g_back_held_secs = 0.0f;
+            if (p.state == State::InFlight || now - p.since < kShownSeconds) {
+                break;
+            }
+            g_prompts.pop_front();
         }
-    } else {
-        // Stage 2 -> 1: nav cancel or Escape returns control to the game.
-        if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
-            ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            SetFocused(false);
+        if (g_prompts.empty()) {
+            g_answer_held_secs = 0.0f;
+            return;
         }
+        prompt = g_prompts.front();
     }
 
-    // D1 FORK-LOCAL: with the mouse held by the game the buttons can't be clicked, so a held Y or N
-    // answers the oldest prompt.
-    const bool yes = ImGui::IsKeyDown(ImGuiKey_Y);
-    if (yes != ImGui::IsKeyDown(ImGuiKey_N) && snapshot.front().state == State::Waiting) {
+    const bool yes = ImGui::IsKeyDown(ImGuiKey_Y) || ImGui::IsKeyDown(ImGuiKey_GamepadBack);
+    if (yes != ImGui::IsKeyDown(ImGuiKey_N) && prompt.state == State::Waiting) {
         const float before = g_answer_held_secs;
         g_answer_held_secs += ImGui::GetIO().DeltaTime;
-        if (before < kFocusHoldSeconds && g_answer_held_secs >= kFocusHoldSeconds) {
-            yes ? RunAccept(snapshot.front()) : RunDecline(snapshot.front());
+        if (before < kHoldSeconds && g_answer_held_secs >= kHoldSeconds) {
+            yes ? RunAccept(prompt) : RunDecline(prompt);
         }
     } else {
         g_answer_held_secs = 0.0f;
     }
 
-    auto& io = ImGui::GetIO();
-    const float scale = io.DisplaySize.x / 1920.0f;
-    const float width = 440.0f * scale;
-    const float margin = 20.0f * scale;
-
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x / 2.0f, margin), ImGuiCond_Always,
-                            ImVec2(0.5f, 0.0f));
-    ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(g_focused ? 0.97f : 0.85f);
-
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
-                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize;
-    if (g_focused) {
-        ImGui::SetNextWindowFocus();
-    } else {
-        flags |= ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing;
-    }
-
-    if (ImGui::Begin("##invitation_prompts", nullptr, flags)) {
-        bool first = true;
-        for (const auto& p : snapshot) {
-            if (!first) {
-                ImGui::Separator();
-            }
-            first = false;
-
-            ImGui::TextColored(ImVec4(0.45f, 0.70f, 1.00f, 1.0f), "[Invitation]");
-            ImGui::SameLine();
-            ImGui::PushTextWrapPos(0.0f);
-            ImGui::Text("%s invited you to a session", p.from_npid.c_str());
-            ImGui::PopTextWrapPos();
-
-            const bool busy = p.state == State::InFlight;
-            ImGui::BeginDisabled(busy);
-            ImGui::PushID(p.invitation_id.c_str());
-            if (ImGui::Button(busy ? "Joining..." : "Accept", ImVec2(120.0f * scale, 0.0f))) {
-                RunAccept(p);
-            }
-            if (g_focused && &p == snapshot.data()) {
-                ImGui::SetItemDefaultFocus(); // nav lands on Accept of the newest-focused prompt
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Decline", ImVec2(120.0f * scale, 0.0f))) {
-                RunDecline(p);
-            }
-            ImGui::PopID();
-            ImGui::EndDisabled();
-        }
-
-        ImGui::Spacing();
-        const char* focused_hint = EmulatorSettings.IsCircleEnter()
-                                       ? "D-Pad: select   ○: confirm   ✕/Esc: back to game"
-                                       : "D-Pad: select   ✕: confirm   ○/Esc: back to game";
-        ImGui::TextDisabled("%s", g_focused
-                                      ? focused_hint
-                                      : "Hold Y to accept, N to decline (pad: hold Share/Back)");
+    const auto& io = ImGui::GetIO();
+    const float scale = io.DisplaySize.y / 1080.0f;
+    ImGui::SetNextWindowPos(ImVec2(40.0f * scale, 40.0f * scale), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(480.0f * scale, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.85f);
+    if (ImGui::Begin("##invitation_prompts", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(prompt.from_npid.c_str());
+        ImGui::TextUnformatted("invited you to a fireteam.");
+        ImGui::TextDisabled("%s", prompt.state == State::InFlight
+                                      ? "Joining..."
+                                      : "Hold Y to join, N to ignore (controller: hold Share)");
+        ImGui::PopTextWrapPos();
     }
     ImGui::End();
 }
