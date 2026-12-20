@@ -298,6 +298,14 @@ std::string Perform(float metres) {
 
 } // namespace
 
+bool LocalEntity(u32& entity) {
+    const u64 base = MemoryPatcher::g_eboot_address;
+    u64 player, unit;
+    u32 handle;
+    return LocalPlayer(base, player) && Read(player + 0x644, handle) && handle != 0 &&
+           handle != 0xFFFFFFFF && Object(base, handle, unit) && Read(unit + 0x2C, entity);
+}
+
 bool ReadPlayer(float pos[3], float* yaw) {
     if (yaw != nullptr) {
         *yaw = std::nanf("");
