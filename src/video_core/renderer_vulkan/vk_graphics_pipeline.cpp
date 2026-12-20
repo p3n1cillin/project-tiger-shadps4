@@ -138,7 +138,7 @@ GraphicsPipeline::GraphicsPipeline(
 
     const bool is_rect_list = key.prim_type == AmdGpu::PrimitiveType::RectList;
     const bool is_quad_list = key.prim_type == AmdGpu::PrimitiveType::QuadList;
-    storage->tessellation_state = {
+    storage->tessellation_state = vk::PipelineTessellationStateCreateInfo{
         .patchControlPoints = is_rect_list ? 3U : (is_quad_list ? 4U : key.patch_control_points),
     };
 
@@ -180,11 +180,11 @@ GraphicsPipeline::GraphicsPipeline(
     storage->multisampling = sdata.multisampling;
     storage->multisampling.pSampleMask = &storage->sample_mask;
 
-    storage->clip_control = {
+    storage->clip_control = vk::PipelineViewportDepthClipControlCreateInfoEXT{
         .negativeOneToOne = key.clip_space == AmdGpu::ClipSpace::MinusWToW,
     };
 
-    storage->viewport_info = {
+    storage->viewport_info = vk::PipelineViewportStateCreateInfo{
         .pNext = instance.IsDepthClipControlSupported() ? &storage->clip_control : nullptr,
     };
 
@@ -294,7 +294,7 @@ GraphicsPipeline::GraphicsPipeline(
         });
     }
 
-    storage->subgroup_size_ci = {
+    storage->subgroup_size_ci = vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo{
         .requiredSubgroupSize = 64,
     };
     for (auto& stage : shader_stages) {
@@ -445,7 +445,7 @@ GraphicsPipeline::GraphicsPipeline(
 
     // Required by spec unless VK_EXT_extended_dynamic_state3 is supported.
     // In practice, we use dynamic state for all of it.
-    storage->depth_stencil_info = {};
+    storage->depth_stencil_info = vk::PipelineDepthStencilStateCreateInfo{};
 
     storage->pipeline_info = {
         .pNext = &storage->pipeline_rendering_ci,
