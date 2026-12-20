@@ -182,11 +182,12 @@ void ApplyResolution(const Resolution& res) {
     Write<u32>(0x81A8FA, (res.pool_mb << 20) + 0x10000);
     Write<u32>(0x81A921, res.pool_mb << 20);
     Write<u32>(0xB45A3, res.arena_mb << 20);
-    // 0x982310 picks the interface's 1080p layout only for exactly 1920 x 1080, else the 720p one,
-    // where the Director's newer nodes (Tower, events) are misplaced. Its four jumps become NOPs.
-    for (const u64 jump : {0x982359, 0x98235B, 0x98236A, 0x98236C}) {
-        Write<u16>(jump, 0x9090);
-    }
+    // 0x8B6A70 gives the interface its canvas size. Its 1080p layout is chosen only for exactly
+    // 1920 x 1080 (0x982310), and some nodes (the Director's Tower and events) sit at plain 1080p
+    // positions, so the canvas stays 1920 x 1080 and the game scales it to the render size:
+    // mov dword [rdi], 1920.0f; mov dword [rsi], 1080.0f; ret.
+    Write(0x8B6A70, std::array<u8, 13>{0xC7, 0x07, 0x00, 0x00, 0xF0, 0x44, 0xC7, 0x06, 0x00, 0x00,
+                                       0x87, 0x44, 0xC3});
     LOG_INFO(Lib_VideoOut, "D1 Video: render {}x{}, pool {} MB, arena {} MB", res.width, res.height,
              res.pool_mb, res.arena_mb);
 }
