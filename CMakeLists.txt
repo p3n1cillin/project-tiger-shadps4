@@ -69,6 +69,10 @@ endif()
 # Profile-guided optimisation (clang): "generate" builds an emulator that writes default_*.profraw on
 # exit; a path to a file merged from those with llvm-profdata builds the optimised one.
 set(D1_PGO "" CACHE STRING "Profile-guided optimisation: empty, generate, or a .profdata file")
+if (D1_PGO)
+    # Static functions by file name, without the folder: a profile fits a build made elsewhere.
+    add_compile_options("SHELL:-mllvm -static-func-full-module-prefix=false")
+endif()
 if (D1_PGO STREQUAL "generate")
     add_compile_options(-fprofile-generate)
     if (CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
