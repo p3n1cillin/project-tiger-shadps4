@@ -157,6 +157,19 @@ bool Matches56578() {
     return Core::IsDestiny1Serial(MemoryPatcher::g_game_serial) && Core::D1Build56578Signature();
 }
 
+// ---- The Director above 1080p ----
+// 0x9DEC60 places a Director node (the Tower, events, Destiny 2) at its definition's x and y, which
+// are plain 1080p pixels. The rest of the map scales with the screen height, so these must too.
+// Each site stores the value it just read in the frame: `vmovss [rbp-0x88], xmm0`.
+constexpr u64 NodeX = 0x9DEDA3, NodeY = 0x9DEE01;
+constexpr std::array<u8, 8> NodeSpan = {0xC5, 0xFA, 0x11, 0x85, 0x78, 0xFF, 0xFF, 0xFF};
+float node_scale = 1.0f;
+
+void PS4_SYSV_ABI ScaleNode(D1DetourRegisters* regs, u64) {
+    auto* value = reinterpret_cast<float*>(regs->rbp - 0x88);
+    *value = std::round(*value * node_scale);
+}
+
 void ApplyResolution(const Resolution& res) {
     Write<u16>(0x7ED1DC, res.width); // clamp immediates
     Write<u16>(0x7ED1E0, res.width);
@@ -182,20 +195,16 @@ void ApplyResolution(const Resolution& res) {
     Write<u32>(0x81A8FA, (res.pool_mb << 20) + 0x10000);
     Write<u32>(0x81A921, res.pool_mb << 20);
     Write<u32>(0xB45A3, res.arena_mb << 20);
-    // 0x8B6A70 gives the interface its canvas size. Its 1080p layout is chosen only for exactly
-    // 1920 x 1080 (0x982310), and some nodes (the Director's Tower and events) sit at plain 1080p
-    // positions, so the canvas stays 1920 x 1080 and the game scales it to the render size. Only
-    // the interface's viewport (the call at 0x98147F) needs the render size: a second copy, at +16.
-    const auto canvas = [](u64 at, float width, float height) {
-        Write<u16>(at, 0x07C7); // mov dword [rdi], width
-        Write(at + 2, width);
-        Write<u16>(at + 6, 0x06C7); // mov dword [rsi], height
-        Write(at + 8, height);
-        Write<u8>(at + 12, 0xC3); // ret
-    };
-    canvas(0x8B6A70, 1920.0f, 1080.0f);
-    canvas(0x8B6A80, static_cast<float>(res.width), static_cast<float>(res.height));
-    Write<s32>(0x98147F + 1, 0x8B6A80 - (0x98147F + 5));
+    // 0x982310 picks the interface's 1080p layout only for exactly 1920 x 1080, else the 720p one.
+    // Its four jumps become NOPs, and the Director's nodes (below) are scaled from 1080p.
+    for (const u64 jump : {0x982359, 0x98235B, 0x98236A, 0x98236C}) {
+        Write<u16>(jump, 0x9090);
+    }
+    node_scale = static_cast<float>(res.height) / 1080.0f;
+    if (node_scale != 1.0f && !(InstallD1Detour(NodeX, NodeSpan, ScaleNode, true) &&
+                                InstallD1Detour(NodeY, NodeSpan, ScaleNode, true))) {
+        LOG_ERROR(Lib_VideoOut, "D1 Video: the Director's nodes keep their 1080p positions");
+    }
     LOG_INFO(Lib_VideoOut, "D1 Video: render {}x{}, pool {} MB, arena {} MB", res.width, res.height,
              res.pool_mb, res.arena_mb);
 }
