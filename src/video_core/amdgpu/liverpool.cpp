@@ -347,6 +347,8 @@ bool Liverpool::D1ExecMustDrain(PM4ItOpcode opcode, const void* header, bool que
     case PM4ItOpcode::EventWriteEop: // graphics: the label after the draws before it
     case PM4ItOpcode::WriteData:     // graphics: the same
         return !queue_forwards;
+    case PM4ItOpcode::ClearState: // graphics: the reset is queued; the lookup thread's is not
+        return !queue_forwards || Vulkan::D1Undo::Enabled();
     case PM4ItOpcode::Nop:
     case PM4ItOpcode::SetBase:
     case PM4ItOpcode::IndexBufferSize:
@@ -958,15 +960,16 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb) {
                 break;
             }
             case PM4ItOpcode::ClearState: {
-                regs.SetDefaults();
                 if (d1_exec) {
-                    // D1_GPU_SPLIT: drained before this packet, so both copies reset here.
-                    d1_exec_regs->SetDefaults();
+                    // D1_GPU_SPLIT: the execution thread's copy resets in order, after the writes
+                    // queued before it. With D1_PIPELINE_AHEAD this packet was drained first.
+                    D1Exec([this] { d1_exec_regs->SetDefaults(); });
                     d1_fwd_regs->SetDefaults();
                     if (d1_look_regs) {
                         d1_look_regs->SetDefaults();
                     }
                 }
+                regs.SetDefaults();
                 break;
             }
             case PM4ItOpcode::SetConfigReg: {

@@ -8,9 +8,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -284,7 +286,35 @@ struct Rasterizer::Occlusion {
         u32 count;
     };
     std::vector<Dump> pending;
+
+    /// D1_OCCLUSION_LATE: end dumps answered from the last frame, read once the GPU is done.
+    struct Late {
+        u64* results;
+        u32 first;
+        u32 count;
+        u64 tick;
+    };
+    std::deque<Late> late;
+    /// The last count read for each query (its end dump's address) and the settle it was asked in.
+    struct Known {
+        u64 samples;
+        std::chrono::steady_clock::time_point asked;
+    };
+    std::unordered_map<const u64*, Known> known;
 };
+
+// D1_OCCLUSION_LATE (default on): the game's label no longer waits for the GPU to count this
+// frame's samples; each query gets the count it had a frame or two ago. Destiny keeps one query
+// (one address) per lens flare for as long as the flare is near, and the count moves by a few
+// samples a frame (Tower, 25 queries a frame), while the wait made the threads and the GPU take
+// turns: 38-51 fps against 60-65 without it at 1440p on an RTX 2060 SUPER. 0 waits as before.
+static bool D1OcclusionLate() {
+    static const bool on = [] {
+        const char* s = std::getenv("D1_OCCLUSION_LATE");
+        return s == nullptr || std::strcmp(s, "0") != 0;
+    }();
+    return on;
+}
 
 static bool D1Occlusion() {
     static const bool on = [] {
@@ -1141,8 +1171,7 @@ bool Rasterizer::OcclusionOn() const {
     return occlusion != nullptr;
 }
 
-void Rasterizer::OcclusionWrite(u64* results, u32 pairs, u32 first, u32 count) {
-    static constexpr u64 ValidBit = 0x8000000000000000ULL;
+u64 Rasterizer::OcclusionRead(u32 first, u32 count) {
     const vk::Device device = instance.GetDevice();
     const vk::QueryPool pool = *occlusion->pool;
     u64 samples = 0;
@@ -1163,12 +1192,17 @@ void Rasterizer::OcclusionWrite(u64* results, u32 pairs, u32 first, u32 count) {
     }
     std::scoped_lock lk{occlusion->mutex};
     occlusion->in_flight -= std::min(occlusion->in_flight, count);
-    occlusion->total += samples;
     if (count != 0 && occlusion->logged < 40) {
         ++occlusion->logged;
         LOG_WARNING(Render_Vulkan, "D1_OCCLUSION dump: {} draws, {} samples (precise {})", count,
                     samples, occlusion->precise);
     }
+    return samples;
+}
+
+void Rasterizer::OcclusionWrite(u64* results, u32 pairs, u64 samples) {
+    static constexpr u64 ValidBit = 0x8000000000000000ULL;
+    occlusion->total += samples;
     results[0] = occlusion->total | ValidBit;
     for (u32 i = 1; i < pairs; ++i) {
         results[2 * i] = ValidBit;
@@ -1205,7 +1239,7 @@ bool Rasterizer::OcclusionDump(u64* results, u32 pairs, bool queue) {
     if (count != 0) {
         scheduler.Finish();
     }
-    OcclusionWrite(results, pairs, first, count);
+    OcclusionWrite(results, pairs, OcclusionRead(first, count));
     return true;
 }
 
@@ -1214,11 +1248,38 @@ void Rasterizer::OcclusionSettle() {
         return;
     }
     auto& pending = occlusion->pending;
+    if (D1OcclusionLate()) {
+        auto& late = occlusion->late;
+        auto& known = occlusion->known;
+        const auto now = std::chrono::steady_clock::now();
+        while (!late.empty() && scheduler.IsFree(late.front().tick)) {
+            known[late.front().results].samples =
+                OcclusionRead(late.front().first, late.front().count);
+            late.pop_front();
+        }
+        for (const auto& dump : pending) {
+            u64 samples = 0;
+            if (dump.count != 0) {
+                // A query not asked lately belongs to something new: hidden until it is counted.
+                static constexpr std::chrono::milliseconds Forget{250};
+                auto& last = known[dump.results];
+                if (now - last.asked > Forget) {
+                    last.samples = 0;
+                }
+                last.asked = now;
+                samples = last.samples;
+                late.push_back({dump.results, dump.first, dump.count, scheduler.CurrentTick()});
+            }
+            OcclusionWrite(dump.results, dump.pairs, samples);
+        }
+        pending.clear();
+        return;
+    }
     if (std::ranges::any_of(pending, [](const auto& dump) { return dump.count != 0; })) {
         scheduler.Finish();
     }
     for (const auto& dump : pending) {
-        OcclusionWrite(dump.results, dump.pairs, dump.first, dump.count);
+        OcclusionWrite(dump.results, dump.pairs, OcclusionRead(dump.first, dump.count));
     }
     pending.clear();
 }
