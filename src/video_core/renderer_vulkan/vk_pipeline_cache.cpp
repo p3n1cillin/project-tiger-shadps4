@@ -18,6 +18,7 @@
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/amdgpu/pixel_format.h"
 #include "video_core/cache_storage.h"
+#include "video_core/renderer_vulkan/d1_async_pipelines.h"
 #include "video_core/renderer_vulkan/d1_draw_perf.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
@@ -448,9 +449,17 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
 
         const auto d1_compile_start = std::chrono::steady_clock::now();
         GraphicsPipeline::SerializationSupport sdata{};
+        // Draws that may be left out for a frame or two; a pass whose result is kept (depth-only,
+        // full-screen without depth, one-off renders) compiles in line.
+        const bool d1_async = D1AsyncPipelines::Enabled() &&
+                              graphics_key.z_format != AmdGpu::DepthBuffer::ZFormat::Invalid &&
+                              graphics_key.num_color_attachments >= 1;
         it.value() = std::make_unique<GraphicsPipeline>(
             instance, scheduler, desc_heap, profile, graphics_key, *pipeline_cache, infos,
-            runtime_infos, fetch_shader, modules, sdata, false);
+            runtime_infos, fetch_shader, modules, sdata, false, d1_async);
+        if (d1_async) {
+            it.value()->WaitReady(std::chrono::milliseconds{D1AsyncPipelines::WaitMs()});
+        }
         Core::D1PlayTrace::NoteShaderCompile(D1CompileMs(d1_compile_start), pipeline_hash);
 
         RegisterPipelineData(graphics_key, pipeline_hash, sdata);
@@ -465,11 +474,16 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
             }
         }
     }
+    const GraphicsPipeline* pipeline = it->second.get();
+    if (!pipeline->IsReady()) {
+        D1AsyncPipelines::NoteLeftOut();
+        return nullptr;
+    }
     if (d1_fast) {
         d1_last_key = graphics_key;
-        d1_last_pipeline = it->second.get();
+        d1_last_pipeline = pipeline;
     }
-    return it->second.get();
+    return pipeline;
 }
 
 const ComputePipeline* PipelineCache::GetComputePipeline() {
@@ -816,6 +830,7 @@ PipelineCache::Result PipelineCache::GetProgram(HwStage hw_stage, SwStage sw_sta
 std::optional<vk::ShaderModule> PipelineCache::ReplaceShader(vk::ShaderModule module,
                                                              std::span<const u32> spv_code) {
     std::optional<vk::ShaderModule> new_module{};
+    D1AsyncPipelines::Drain(); // a pending build may use the module destroyed below
     for (const auto& [_, program] : program_cache) {
         for (auto& m : program->modules) {
             if (m.module == module) {
