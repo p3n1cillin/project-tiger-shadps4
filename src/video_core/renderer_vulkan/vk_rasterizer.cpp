@@ -298,10 +298,9 @@ struct Rasterizer::Occlusion {
     /// The last count read for each query (its end dump's address) and the settle it was asked in.
     struct Known {
         u64 samples;
-        u64 settle;
+        std::chrono::steady_clock::time_point asked;
     };
     std::unordered_map<const u64*, Known> known;
-    u64 settles = 0;
 };
 
 // D1_OCCLUSION_LATE (default on): the game's label no longer waits for the GPU to count this
@@ -1252,7 +1251,7 @@ void Rasterizer::OcclusionSettle() {
     if (D1OcclusionLate()) {
         auto& late = occlusion->late;
         auto& known = occlusion->known;
-        const u64 now = ++occlusion->settles;
+        const auto now = std::chrono::steady_clock::now();
         while (!late.empty() && scheduler.IsFree(late.front().tick)) {
             known[late.front().results].samples =
                 OcclusionRead(late.front().first, late.front().count);
@@ -1262,12 +1261,12 @@ void Rasterizer::OcclusionSettle() {
             u64 samples = 0;
             if (dump.count != 0) {
                 // A query not asked lately belongs to something new: hidden until it is counted.
-                static constexpr u64 Forget = 8;
+                static constexpr std::chrono::milliseconds Forget{250};
                 auto& last = known[dump.results];
-                if (now - last.settle > Forget) {
+                if (now - last.asked > Forget) {
                     last.samples = 0;
                 }
-                last.settle = now;
+                last.asked = now;
                 samples = last.samples;
                 late.push_back({dump.results, dump.first, dump.count, scheduler.CurrentTick()});
             }
