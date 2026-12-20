@@ -117,7 +117,8 @@ public:
     /// With `queue` it is written by the next OcclusionSettle (D1_OCCLUSION_QUEUE).
     bool OcclusionDump(u64* results, u32 pairs, bool queue = false);
     bool OcclusionOn() const;
-    /// Writes the queued dumps, after one wait for the GPU.
+    /// Writes the queued dumps: from the last frame's counts (D1_OCCLUSION_LATE), or after one
+    /// wait for the GPU.
     void OcclusionSettle();
 
     PipelineCache& GetPipelineCache() {
@@ -149,7 +150,8 @@ private:
     void OcclusionEnd(const Cmd& cmdbuf, bool began);
     struct Occlusion;
     std::unique_ptr<Occlusion> occlusion;
-    void OcclusionWrite(u64* results, u32 pairs, u32 first, u32 count);
+    u64 OcclusionRead(u32 first, u32 count);
+    void OcclusionWrite(u64* results, u32 pairs, u64 samples);
 
     void PrepareRenderState(const GraphicsPipeline* pipeline);
     RenderState BeginRendering(const GraphicsPipeline* pipeline);
