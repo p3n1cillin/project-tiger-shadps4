@@ -39,6 +39,7 @@
 #include "core/d1_jump_timing.h"
 #include "core/d1_native_video.h"
 #include "core/d1_playtrace.h"
+#include "core/d1_qol.h"
 #include "core/d1_video.h"
 #include "core/d1_weapon_timing.h"
 #include "core/memory/kernel.h"
@@ -778,7 +779,47 @@ void InstallWideViews() {
     }
 }
 
+// The cloth solve (capes, robes) loads a constant 0.0333 s step at 0x7F2585 and 0x7F258F (56578;
+// d1_frame_time.cpp has the same sites). It was written for the 30 Hz tick: at a held rate above 30
+// each tick (one frame) still advanced the cloth by 1/30 s, so it ran at N/30 of real speed and
+// broke. D1_CLOTH_FIX=0 turns this off. D1_INTERP installs its own detours on these two loads and
+// this one is then skipped.
+constexpr u64 ClothLoadA = 0x7F2585;
+constexpr std::array<u8, 8> ClothSpanA = {0xC5, 0xFA, 0x10, 0x05, 0x03, 0xE2, 0xE6, 0x00};
+constexpr u64 ClothLoadB = 0x7F258F;
+constexpr std::array<u8, 8> ClothSpanB = {0xC5, 0xFA, 0x10, 0x05, 0xF9, 0xE1, 0xE6, 0x00};
+
+void PS4_SYSV_ABI ClothStep(D1DetourRegisters* regs, u64) {
+    const uintptr_t clock = ClockBlock();
+    if (clock == 0) {
+        return;
+    }
+    // The tick length (1/N s). Only a step shorter than the engine's own is written, so a held
+    // rate of 30 or below keeps the game's value.
+    const float h = Read<float>(clock + 0x08);
+    float* xmm0 = SavedXmm(regs, 0);
+    if (h > 0.001f && h < xmm0[0]) {
+        xmm0[0] = h;
+    }
+}
+
+void InstallClothFix() {
+    if (const char* s = std::getenv("D1_CLOTH_FIX"); s != nullptr && std::strcmp(s, "0") == 0) {
+        return;
+    }
+    if (D1FrameTime::Enabled()) {
+        return;
+    }
+    if (InstallD1Detour(ClothLoadA, ClothSpanA, ClothStep, true) &&
+        InstallD1Detour(ClothLoadB, ClothSpanB, ClothStep, true)) {
+        LOG_INFO(Lib_VideoOut, "D1 cloth fix: the cloth step follows the held tick length");
+    } else {
+        LOG_ERROR(Lib_VideoOut, "D1 cloth fix: a cloth detour was refused");
+    }
+}
+
 void InstallRateRules() {
+    InstallClothFix();
     if (const char* s = std::getenv("D1_RATE_RULES"); s != nullptr && std::strcmp(s, "0") == 0) {
         return;
     }
@@ -839,6 +880,35 @@ void Install() {
     }
 }
 
+// D1_FPS_SNAP=1: a held rate that is not a divisor of the display's refresh is shown as 2 and 3
+// refresh periods in turn (60 on 144 Hz: 13.9 and 20.8 ms), which reads as stutter. The game's
+// time stays real at any held rate, so a rate from 45 up moves to the nearest divisor of the
+// refresh at or above it, within 25% (60 on 144 Hz becomes 72). Left alone: rates under 45 (a
+// period of the frame is small), rates with no such divisor, and an unknown refresh.
+static int SnapToRefresh(int fps) {
+    const char* s = std::getenv("D1_FPS_SNAP");
+    const int refresh = D1Qol::DisplayRefresh();
+    if (s == nullptr || std::strcmp(s, "1") != 0 || fps < 45 || refresh <= fps) {
+        return fps;
+    }
+    for (int k = refresh / fps; k >= 1; --k) {
+        if (refresh % k == 0) {
+            const int rate = refresh / k;
+            if (rate * 4 > fps * 5) {
+                break;
+            }
+            if (rate != fps) {
+                LOG_INFO(Lib_VideoOut,
+                         "D1_FPS_SNAP: {} is not a divisor of the {} Hz display; "
+                         "holding {}",
+                         fps, refresh, rate);
+            }
+            return rate;
+        }
+    }
+    return fps;
+}
+
 void SetRate(int fps) {
     // D1: with D1_INTERP the simulation stays at the patch's fixed rate and only rendering goes
     // faster, so a Frame Rate choice (F10 or Settings -> Display) is kept but not applied: a live
@@ -852,7 +922,7 @@ void SetRate(int fps) {
         return;
     }
     if (fps == 0 || (fps >= 10 && fps <= 1000)) {
-        g_setting.store(fps);
+        g_setting.store(SnapToRefresh(fps));
     }
 }
 

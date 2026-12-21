@@ -18,6 +18,9 @@ void ApplySettings();
 /// the window exists and before the frame-rate code reads D1_FPS.
 void ResolveDisplayFps(float refresh_rate);
 
+/// The display's refresh rate in whole Hz as ResolveDisplayFps saw it, or 0 when unknown.
+int DisplayRefresh();
+
 /// D1_FOCUS_MUTE=1: called on window focus changes.
 void SetFocus(bool focused);
 

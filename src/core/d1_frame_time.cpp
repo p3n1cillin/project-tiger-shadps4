@@ -691,10 +691,12 @@ void Install() {
     Detour("cloth load A", ClothLoadA, ClothSpanA, ClothShare, true);
     Detour("cloth load B", ClothLoadB, ClothSpanB, ClothShare, true);
     Detour("UI clock", UiMultiply, UiSpan, UiCarry);
+    // ViewBefore also stashes each frame's share for ClothShare, so it is installed in every
+    // camera mode (with mode 0 it does nothing else); without it every cloth solve fell back.
+    Detour("view build A", ViewCallA, ViewCallSpanA, ViewBefore);
+    Detour("view build B", ViewCallB, ViewCallSpanB, ViewBefore);
     if (init_mode != 0) {
-        Detour("view build A", ViewCallA, ViewCallSpanA, ViewBefore);
         Detour("view build A done", ViewDoneA, ViewDoneSpanA, ViewDone);
-        Detour("view build B", ViewCallB, ViewCallSpanB, ViewBefore);
         Detour("view build B done", ViewDoneB, ViewDoneSpanB, ViewDone);
         Detour("first-person view", FirstPersonSwitch, FirstPersonSpan, FirstPersonView);
         Detour("camera getter", GetterCall, GetterCallSpan, GetterBefore);
