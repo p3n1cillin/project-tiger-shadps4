@@ -61,7 +61,8 @@ constexpr u32 UncappedStart = 60;
 
 std::atomic<int> g_setting{-1}; // -1: off
 std::atomic<u64> g_flips{0};
-std::atomic<u32> g_applied{0}; // the rate last written to the game, 0 before the first
+std::atomic<u32> g_present_cap{0}; // D1_INTERP + D1_FPS=N: presents a second, 0 = uncapped
+std::atomic<u32> g_applied{0};     // the rate last written to the game, 0 before the first
 
 template <typename T>
 T Read(uintptr_t addr) {
@@ -814,7 +815,13 @@ void Install() {
         if (s != nullptr && *s != '\0' && D1FrameTime::Enabled()) {
             // D1_INTERP keeps the simulation at the patch's fixed rate; a live rate breaks
             // animations (they keep the tick length they started with).
-            LOG_WARNING(Lib_VideoOut, "D1_FPS={} ignored: D1_INTERP keeps the fixed rate", s);
+            // D1_FPS=N then only caps how often frames are presented (PresentThread).
+            const int n = std::atoi(s);
+            if (n >= 10 && n <= 1000) {
+                g_present_cap.store(static_cast<u32>(n));
+                LOG_INFO(Lib_VideoOut,
+                         "D1_FPS={} caps presents; D1_INTERP keeps the fixed simulation rate", n);
+            }
         } else if (s != nullptr && *s != '\0') {
             SetRate(std::atoi(s));
         }
@@ -847,6 +854,10 @@ void SetRate(int fps) {
     if (fps == 0 || (fps >= 10 && fps <= 1000)) {
         g_setting.store(fps);
     }
+}
+
+u32 PresentCap() {
+    return g_present_cap.load(std::memory_order_relaxed);
 }
 
 u32 AppliedRate() {

@@ -362,6 +362,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         immediate_at_boot ? std::chrono::nanoseconds(1000000) : vblank_period;
     auto next_vblank = std::chrono::steady_clock::now() + vblank_period;
     bool flipped_since_vblank = false;
+    auto next_present = std::chrono::steady_clock::now();
 
     Common::SetCurrentThreadName("shadPS4:PresentThread");
     Common::SetCurrentThreadRealtime(loop_period);
@@ -392,12 +393,22 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         const bool immediate = flip_immediate || interp_active;
         if (immediate) {
             // D1: every pending flip goes out now; the vblank below only at its own rate.
-            if (const auto request = receive_request()) {
-                Flip(request);
-                FRAME_END;
-                flipped_since_vblank = true;
-            }
+            // D1_INTERP + D1_FPS=N: hold requests back until the next 1/N deadline (accumulated).
             const auto now = std::chrono::steady_clock::now();
+            const u32 cap = interp_active ? Core::D1FrameRate::PresentCap() : 0;
+            if (cap == 0 || now >= next_present) {
+                if (const auto request = receive_request()) {
+                    Flip(request);
+                    FRAME_END;
+                    flipped_since_vblank = true;
+                    if (cap != 0) {
+                        next_present += std::chrono::nanoseconds(1000000000 / cap);
+                        if (next_present < now) {
+                            next_present = now;
+                        }
+                    }
+                }
+            }
             if (now < next_vblank) {
                 timer.End();
                 continue;
