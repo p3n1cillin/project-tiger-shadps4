@@ -426,7 +426,7 @@ void L::Draw() {
     }
 
     // D1 Stats is the only frame-rate readout while D1 video is on.
-    if (show_simple_fps && !Core::D1Video::IsEnabled()) {
+    if (show_simple_fps && !::Core::D1Video::IsEnabled()) {
         if (Begin("Video Info", nullptr,
                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDecoration |
                       ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) {
