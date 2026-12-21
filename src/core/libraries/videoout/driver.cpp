@@ -240,12 +240,17 @@ int VideoOutDriver::ChangeBufferAttribute(VideoOutPort* port, s32 attributeIndex
     return 0;
 }
 
-void VideoOutDriver::Flip(const Request& req) {
+void VideoOutDriver::Flip(const Request& req, bool present) {
     // Update HDR status before presenting.
     presenter->SetHDR(req.port->is_hdr);
 
-    // Present the frame.
-    presenter->Present(req.frame);
+    // Present the frame (D1_FPS cap under D1_INTERP: skipped frames only go back to the pool; the
+    // guest-visible completion below always runs).
+    if (present) {
+        presenter->Present(req.frame);
+    } else {
+        presenter->SkipFrame(req.frame);
+    }
     Core::D1FrameRate::NoteFlip();
     Core::D1Qol::NoteFrame(); // D1
 
@@ -393,19 +398,19 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         const bool immediate = flip_immediate || interp_active;
         if (immediate) {
             // D1: every pending flip goes out now; the vblank below only at its own rate.
-            // D1_INTERP + D1_FPS=N: hold requests back until the next 1/N deadline (accumulated).
+            // D1_INTERP + D1_FPS=N: every request completes at once (the guest never waits), but
+            // the host present is skipped before the next 1/N deadline (accumulated).
             const auto now = std::chrono::steady_clock::now();
             const u32 cap = interp_active ? Core::D1FrameRate::PresentCap() : 0;
-            if (cap == 0 || now >= next_present) {
-                if (const auto request = receive_request()) {
-                    Flip(request);
-                    FRAME_END;
-                    flipped_since_vblank = true;
-                    if (cap != 0) {
-                        next_present += std::chrono::nanoseconds(1000000000 / cap);
-                        if (next_present < now) {
-                            next_present = now;
-                        }
+            if (const auto request = receive_request()) {
+                const bool present = cap == 0 || now >= next_present;
+                Flip(request, present);
+                FRAME_END;
+                flipped_since_vblank = true;
+                if (cap != 0 && present) {
+                    next_present += std::chrono::nanoseconds(1000000000 / cap);
+                    if (next_present < now) {
+                        next_present = now;
                     }
                 }
             }
