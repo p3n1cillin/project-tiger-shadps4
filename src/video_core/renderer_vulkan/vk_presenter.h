@@ -99,6 +99,9 @@ public:
     Frame* PrepareBlankFrame(bool present_thread);
 
     void Present(Frame* frame, bool is_reusing_frame = false, bool is_game_frame = true);
+
+    /// Returns a rendered frame to the pool without presenting it (D1_FPS cap under D1_INTERP).
+    void SkipFrame(Frame* frame);
     Frame* PrepareLastFrame();
 
 private:

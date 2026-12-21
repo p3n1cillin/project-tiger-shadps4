@@ -240,12 +240,17 @@ int VideoOutDriver::ChangeBufferAttribute(VideoOutPort* port, s32 attributeIndex
     return 0;
 }
 
-void VideoOutDriver::Flip(const Request& req) {
+void VideoOutDriver::Flip(const Request& req, bool present) {
     // Update HDR status before presenting.
     presenter->SetHDR(req.port->is_hdr);
 
-    // Present the frame.
-    presenter->Present(req.frame);
+    // Present the frame (D1_FPS cap under D1_INTERP: skipped frames only go back to the pool; the
+    // guest-visible completion below always runs).
+    if (present) {
+        presenter->Present(req.frame);
+    } else {
+        presenter->SkipFrame(req.frame);
+    }
     Core::D1FrameRate::NoteFlip();
     Core::D1Qol::NoteFrame(); // D1
 
@@ -362,6 +367,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         immediate_at_boot ? std::chrono::nanoseconds(1000000) : vblank_period;
     auto next_vblank = std::chrono::steady_clock::now() + vblank_period;
     bool flipped_since_vblank = false;
+    auto next_present = std::chrono::steady_clock::now();
 
     Common::SetCurrentThreadName("shadPS4:PresentThread");
     Common::SetCurrentThreadRealtime(loop_period);
@@ -392,12 +398,22 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         const bool immediate = flip_immediate || interp_active;
         if (immediate) {
             // D1: every pending flip goes out now; the vblank below only at its own rate.
+            // D1_INTERP + D1_FPS=N: every request completes at once (the guest never waits), but
+            // the host present is skipped before the next 1/N deadline (accumulated).
+            const auto now = std::chrono::steady_clock::now();
+            const u32 cap = interp_active ? Core::D1FrameRate::PresentCap() : 0;
             if (const auto request = receive_request()) {
-                Flip(request);
+                const bool present = cap == 0 || now >= next_present;
+                Flip(request, present);
                 FRAME_END;
                 flipped_since_vblank = true;
+                if (cap != 0 && present) {
+                    next_present += std::chrono::nanoseconds(1000000000 / cap);
+                    if (next_present < now) {
+                        next_present = now;
+                    }
+                }
             }
-            const auto now = std::chrono::steady_clock::now();
             if (now < next_vblank) {
                 timer.End();
                 continue;
