@@ -200,8 +200,8 @@ jobs:
         path: ${{github.workspace}}/build/shadPS4.exe
 
   macos-sdl:
-    # d1: manual runs only (see the test matrix).
-    if: github.event_name == 'workflow_dispatch'
+    # d1: manual runs, and every push to d1 in this repository so d1-latest carries a macOS build too.
+    if: github.event_name == 'workflow_dispatch' || (github.repository == 'p3n1cillin/project-tiger-shadps4' && github.ref == 'refs/heads/d1' && github.event_name == 'push')
     runs-on: macos-26
     needs: get-info
     steps:
@@ -333,10 +333,10 @@ jobs:
       run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel $(nproc)
 
   d1-latest:
-    # d1: the fork's rolling pre-release. Each green push to d1 replaces the Windows and Linux
-    # builds under the one tag d1-latest, so a stable link always has the newest d1 build.
+    # d1: the fork's rolling pre-release. Each green push to d1 replaces the Windows, Linux
+    # and macOS builds under the one tag d1-latest, so a stable link always has the newest d1 build.
     if: github.repository == 'p3n1cillin/project-tiger-shadps4' && github.ref == 'refs/heads/d1' && github.event_name == 'push'
-    needs: [get-info, test, windows-sdl, linux-sdl, linux-sdl-gcc]
+    needs: [get-info, test, windows-sdl, macos-sdl, linux-sdl, linux-sdl-gcc]
     runs-on: ubuntu-latest
     concurrency:
       group: d1-latest
@@ -356,12 +356,19 @@ jobs:
         name: shadps4-linux-sdl-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
         path: ./artifacts/linux
 
+    - name: Download the macOS build
+      uses: actions/download-artifact@v8
+      with:
+        name: shadps4-macos-sdl-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
+        path: ./artifacts/macos
+
     - name: Package
       run: |
         mkdir dist
-        chmod -R a+x ./artifacts/linux
+        chmod -R a+x ./artifacts/linux ./artifacts/macos
         (cd ./artifacts/win64 && zip -r ../../dist/shadps4-d1-win64.zip .)
         (cd ./artifacts/linux && zip -r ../../dist/shadps4-d1-linux-appimage.zip .)
+        (cd ./artifacts/macos && zip -r ../../dist/shadps4-d1-macos.zip .)
         (cd ./dist && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
     - name: Replace the d1-latest pre-release
@@ -376,7 +383,8 @@ jobs:
           echo
           echo "- shadps4-d1-win64.zip: shadPS4.exe for Windows."
           echo "- shadps4-d1-linux-appimage.zip: the Linux AppImage."
-          echo "- SHA256SUMS.txt: checksums of both."
+          echo "- shadps4-d1-macos.zip: shadps4 for macOS with its Vulkan libraries."
+          echo "- SHA256SUMS.txt: checksums of all three."
           echo
           echo "This is the emulator only, with no game files. Project Tiger tester releases come from p3n1cillin/project-tiger-source."
         } > notes.md
