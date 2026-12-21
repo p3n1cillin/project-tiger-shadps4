@@ -19,6 +19,9 @@ u32 VblankOverride();
 /// engine's tick length, which is real time only while the vblank rate equals the tick rate.
 u32 AppliedRate();
 
+/// With D1_INTERP, D1_FPS=N (10..1000) caps presents a second at N; 0 means no cap.
+u32 PresentCap();
+
 /// Called once per presented frame (the uncapped mode follows the presented rate).
 void NoteFlip();
 
