@@ -34,4 +34,3 @@ if errorlevel 1 (
   echo ok   %2
 )
 goto :eof
-
