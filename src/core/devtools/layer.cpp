@@ -10,6 +10,7 @@
 #include "common/singleton.h"
 #include "common/types.h"
 #include "core/d1_qol.h"
+#include "core/d1_video.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/emulator_state.h"
@@ -424,7 +425,8 @@ void L::Draw() {
         ImGui::GetForegroundDrawList()->AddText(pos, color, "Emulation Paused");
     }
 
-    if (show_simple_fps) {
+    // D1 Stats is the only frame-rate readout while D1 video is on.
+    if (show_simple_fps && !::Core::D1Video::IsEnabled()) {
         if (Begin("Video Info", nullptr,
                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDecoration |
                       ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) {
