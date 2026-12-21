@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cstdlib>
-#include <fmt/format.h>
 
+#include <fmt/format.h>
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "common/logging/log.h"
