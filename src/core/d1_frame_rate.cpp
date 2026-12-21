@@ -3,7 +3,7 @@
 
 // D1 (CUSA00219, executable 56578): the game's frame rate, held at a setting while it runs.
 //   D1_FPS=N   hold the rate at N (10..1000); D1_FPS=0 is uncapped (the guard finds the level).
-// The rate lives in three values the game sets up once (d1reimagined-source notes/ps4-56578-frame-
+// The rate lives in three values the game sets up once (project-tiger-source notes/ps4-56578-frame-
 // rate-2026-11-02.md):
 //   the cadence table [0x26BCD08]: +0x08 the present period in us (1001000/N), +0x38 the rate N,
 //                                  +0x40 the tick step in us (1000000/N), which the scheduler ticks
@@ -579,7 +579,7 @@ void HoldFollow() {
     }
 }
 
-// The jump's hold boost (0x6F58A0, d1reimagined-source notes/ps4-56578-frame-rate-2026-11-02.md):
+// The jump's hold boost (0x6F58A0, project-tiger-source notes/ps4-56578-frame-rate-2026-11-02.md):
 // while jump is held, each tick adds curve(t) to the vertical velocity, t = ticks held / 15, the
 // ticks held counted up to 15 (0x6F4605). A fresh press also arms a 10-tick buffer (0x6F3C9F). All
 // of it assumes 30 ticks a second: at 60 the boost came twice as fast, and a 100-200 ms press
@@ -743,7 +743,7 @@ void FollowTickImmediates() {
     }
 }
 
-// Render sizes wider than 2048 (experimental, d1reimagined-source
+// Render sizes wider than 2048 (experimental, project-tiger-source
 // notes/ps4-56578-resolution-2026-11-03.md): 0x812800 builds a viewport from a view object's width
 // [+0x4F6] and height [+0x4F8], and two of those objects stay 2048 wide when the game renders wider
 // (d1-res-patch.py), so the picture stops at x = 2048 (and at y = 2048 at 4K). When the render size

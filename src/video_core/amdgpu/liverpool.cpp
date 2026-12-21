@@ -831,7 +831,7 @@ Liverpool::Task Liverpool::ProcessCeUpdate(std::span<const u32> ccb) {
 // D1 diagnostics: with D1_TRACE_COVER=<n>, log (once per guest address) the command-buffer word
 // that sets the screen scissor's right edge (PA_SC_SCREEN_SCISSOR_BR, 0xA00D) to n or viewport 0's
 // x scale (PA_CL_VPORT_XSCALE, 0xA10F) to n/2: a CPU write watch on that address then names the
-// game code that computed it (d1reimagined-source notes/ps4-56578-resolution-2026-11-03.md).
+// game code that computed it (project-tiger-source notes/ps4-56578-resolution-2026-11-03.md).
 static void D1TraceCoverPacket(u32 reg_addr, const u32* payload, u32 words) {
     static const u32 n = [] {
         const char* v = std::getenv("D1_TRACE_COVER");

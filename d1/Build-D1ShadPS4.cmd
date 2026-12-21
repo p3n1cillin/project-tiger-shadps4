@@ -1,5 +1,5 @@
 @echo off
-rem Build shadPS4 for D1 Reimagined (upstream v0.19.0 + the d1 branch) with clang-cl and the
+rem Build shadPS4 for Project Tiger (upstream v0.19.0 + the d1 branch) with clang-cl and the
 rem MSVC/Windows SDK environment. The updater is off: a lab binary must not reach the network on
 rem its own. Discord RPC is built in but starts only with D1_DISCORD=1 (or the emulator's own
 rem discord_rpc_enabled); it talks to the local Discord app over its pipe, not to the network.

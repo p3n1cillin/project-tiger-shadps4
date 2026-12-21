@@ -3,12 +3,15 @@ SPDX-FileCopyrightText: 2026 shadPS4 Emulator Project
 SPDX-License-Identifier: GPL-2.0-or-later
 -->
 
-> **D1 Reimagined fork.** This is upstream shadPS4 v0.19.0 plus the commits on the `d1` branch that
-> the [D1 Reimagined](https://github.com/p3n1cillin/d1reimagined-source) project needs to run
-> Destiny (PS4) against its own servers. Build, settings and environment variables:
-> [`d1/README.md`](d1/README.md). Upstream: [shadps4-emu/shadPS4](https://github.com/shadps4-emu/shadPS4).
+> **Project Tiger's emulator.** This is the shadPS4 fork the [Project Tiger](https://github.com/p3n1cillin/project-tiger-source)
+> project uses to run Destiny (PS4) against its own servers: upstream shadPS4 v0.19.0, the commits on the `d1`
+> branch, and a few later upstream fixes picked onto it. Every green push to `d1` publishes the
+> [`d1-latest` pre-release](https://github.com/p3n1cillin/project-tiger-shadps4/releases/tag/d1-latest) (Windows, Linux AppImage and macOS).
+> Project Tiger's tester releases, which bundle this emulator with the servers and launcher, are on the
+> [project-tiger-source releases](https://github.com/p3n1cillin/project-tiger-source/releases) page. Build, settings and
+> environment variables: [`d1/README.md`](d1/README.md). Upstream: [shadps4-emu/shadPS4](https://github.com/shadps4-emu/shadPS4).
 >
-> [![A Guardian Rises progress](https://img.shields.io/endpoint?url=https%3A%2F%2Fd1reimagined.com%2Fbadge%2Fmission.json)](https://d1reimagined.com/progress?ref=github) Watch Destiny running in this build: [Dev Blogs](https://d1reimagined.com/latest?ref=github) · [YouTube](https://www.youtube.com/@d1reimagined)
+> [![Project Tiger progress](https://img.shields.io/endpoint?url=https%3A%2F%2Fd1reimagined.com%2Fbadge%2Fmission.json)](https://d1reimagined.com/progress?ref=github) Watch Destiny running in this build: [Dev Blogs](https://d1reimagined.com/latest?ref=github) · [YouTube](https://www.youtube.com/@d1reimagined)
 
 
 <h1 align="center">
