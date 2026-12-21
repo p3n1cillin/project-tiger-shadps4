@@ -31,6 +31,7 @@ constexpr float MaxRcasAttenuation = 3.0f; // the range of upstream's settings s
 
 std::atomic<bool> g_focus_mute{false};
 std::atomic<bool> g_focused{true};
+std::atomic<int> g_display_refresh{0}; // whole Hz of the window's display, 0 = unknown
 
 bool g_overlay = false;
 std::atomic<float> g_avg_ms{0.0f};
@@ -128,7 +129,15 @@ void ApplySettings() {
     }
 }
 
+int DisplayRefresh() {
+    return g_display_refresh.load(std::memory_order_relaxed);
+}
+
 void ResolveDisplayFps(float refresh_rate) {
+    if (std::isfinite(refresh_rate) && refresh_rate > 0.0f) {
+        g_display_refresh.store(static_cast<int>(std::lround(refresh_rate)),
+                                std::memory_order_relaxed);
+    }
     const char* s = Env("D1_FPS");
     if (s == nullptr || !EqualsNoCase(s, "display")) {
         return;
