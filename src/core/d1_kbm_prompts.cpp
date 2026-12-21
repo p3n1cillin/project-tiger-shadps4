@@ -6,7 +6,7 @@
 //
 // A language string table is {u64 size; array field at +8 of 0x20-byte parts {i64 format_rel,
 // i64 text_rel (from +8), u32, u16 bytes at +0x14, u16 chars, u16 shift}; ...} (layout from
-// tools/ps4_setup/d1-scenarios.py in d1reimagined-source). A button icon is a part with a format
+// tools/ps4_setup/d1-scenarios.py in project-tiger-source). A button icon is a part with a format
 // descriptor whose single stored byte plus its 16-bit shift is a private-use code point
 // (U+E000 cross, U+E001 circle, U+E002 square, U+E003 triangle, ...; measured on the 56578
 // interface packages). The string lookup entry 0x8D5170 receives the current language's table in

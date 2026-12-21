@@ -17,7 +17,7 @@ namespace Input::D1PcLayout {
 // (core/d1_native_mouse.cpp) handles them, aware of whether a menu cursor is up.
 constexpr std::string_view FileName = "d1-pc.ini";
 
-constexpr std::string_view Text = R"(# D1 Reimagined: the PC layout for Destiny (CUSA00219).
+constexpr std::string_view Text = R"(# Project Tiger: the PC layout for Destiny (CUSA00219).
 # Written by the emulator when D1_PC_LAYOUT=1 and this file is missing. Edit it to remap; F8 reloads
 # it in game, and deleting it restores the default. See d1/PC-CONTROLS.md in the emulator's source.
 # The mouse (look, fire, aim, menu clicks) and Esc are handled by the D1 mouse layer, not here.

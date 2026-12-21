@@ -7,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        This fork is shadPS4 plus the fixes D1 Reimagined needs. If the same problem happens on upstream shadPS4, please report it upstream instead. Never attach game files, firmware, keys or account data.
+        This fork is shadPS4 plus the fixes Project Tiger needs. If the same problem happens on upstream shadPS4, please report it upstream instead. Never attach game files, firmware, keys or account data.
   - type: input
     id: commit
     attributes:

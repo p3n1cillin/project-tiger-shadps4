@@ -259,7 +259,7 @@ static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     return push_data;
 }
 
-// D1 (F51, d1reimagined-source notes): real occlusion queries. The PM4 ZPASS_DONE dump
+// D1 (F51, project-tiger-source notes): real occlusion queries. The PM4 ZPASS_DONE dump
 // (PixelPipeStatDump) writes, per render backend, a running count of the samples that passed the
 // depth test; the game reads the difference between two dumps (begin, end) around the draws it is
 // testing. Upstream writes an ever-growing stand-in, so every query reads "visible": Destiny's lens
@@ -980,7 +980,7 @@ void Rasterizer::DrawIndirect(bool is_indexed, VAddr arg_address, u32 offset, u3
 
 // D1 diagnostics: D1_TRACE_COVER=<n> logs (error level, once per distinct value) every viewport or
 // scissor whose right edge is n and every compute dispatch n threads wide: which pass stops at n
-// when the game renders wider (the render-size work, d1reimagined-source
+// when the game renders wider (the render-size work, project-tiger-source
 // notes/ps4-56578-resolution).
 static u32 D1TraceCover() {
     static const u32 n = [] {

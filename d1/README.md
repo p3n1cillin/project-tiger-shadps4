@@ -1,16 +1,16 @@
-# shadPS4 for D1 Reimagined
+# shadPS4 for Project Tiger
 
-This is the shadPS4 build the [D1 Reimagined](https://github.com/p3n1cillin/d1reimagined-source)
+This is the shadPS4 build the [Project Tiger](https://github.com/p3n1cillin/project-tiger-source)
 project uses to run Destiny (PS4, CUSA00219, build 56578 / 01.33) against its own servers. It is
-upstream shadPS4 **v0.19.0** (`c7e065d`, "tagged 0.19.0 release") plus a short series of commits
-on the `d1` branch. Everything here is GPL-2.0-or-later, like upstream.
+upstream shadPS4 **v0.19.0** ("tagged 0.19.0 release") plus the commits
+on the `d1` branch and a few later upstream fixes picked onto it (the "Upstream" rows below). Everything here is GPL-2.0-or-later, like upstream.
 
 Nothing in this repository is game data. You need your own legally dumped copy of the game and
 your own console's system modules; see "What is not here" below.
 
 ## The changes
 
-Each change is one commit on `d1`, with the reason in its message (`git log v.0.19.0..d1`).
+Each change is a commit on `d1` (most arrive as a numbered pull request), with the reason in its message (`git log e3f60ad4..d1`, the "tagged 0.19.0 release" commit).
 
 | Area | Commit subject | Why Destiny needs it |
 |---|---|---|
@@ -20,18 +20,78 @@ Each change is one commit on `d1`, with the reason in its message (`git log v.0.
 | Shaders | shader: V_CMP_CLASS_F32 with a single NaN kind | Destiny's shaders test QuietNaN alone, which hit UNREACHABLE. |
 | Graphics | texture cache: Destiny's colour-grading LUT keeps all its slices | Without it, shadows are crushed and blue-tinted and lit areas blow out (the whole look of the game depends on this LUT). |
 | Audio | audio: D1_AUDIO_TAP writes the game's own audio for recordings | Progress clips carry game audio only, never a microphone. |
+| Frame rate | D1_FPS holds Destiny's frame rate at a setting, guarded to real time (and follow-ups: tick limit, uncapped probe, time scale) | The game's simulation runs at a fixed rate; holding a chosen rate without it running fast or slow needs the clock's ticks and time scale set together. |
+| Frame rate | D1_FLIP_RATE overrides the title's requested flip rate | Destiny asks for a 30 Hz flip; this lets a 60 Hz display show every vblank. |
+| Frame rate | d1: uncapped frame rate above a fixed 60 Hz simulation (D1_INTERP, D1_FLIP_IMMEDIATE) (#39) | Renders above the simulation rate without speeding the game up. |
+| Frame rate | d1: the jump's hold count, buffer and curve sampling follow the rate (and the airborne ground window, hold boost) | Jump height and feel stay the same at any frame rate. |
+| Frame rate | d1: in-game video settings, jump and rifle timing at any rate (#6) | The F10 video panel, and weapon timing that follows the rate. |
+| Frame rate | d1: recoil above 30 fps and an opt-in item cap (#67) | Weapon kick matches the 30 fps game at higher rates. |
+| Frame rate | d1: the launcher's max fps caps presents with frame smoothing on (#91); d1: one frame-rate counter while D1 video is on (#92) | The launcher's fps limit holds with smoothing, and the stats overlay shows a single counter. |
+| Wide views | d1: wide views: a 2048-high view follows a taller render height too (with D1_TRACE_WIDTH and D1_TRACE_COVER diagnostics) | Views fixed at 2048 pixels otherwise stay small when the render size is larger. |
+| Input | d1: D1_MOUSE_CURSOR, D1_MOUSE_LOOK, D1_MOUSE_BUTTONS | The PC mouse moves the menu cursor, turns the camera and presses buttons. |
+| Input | d1: D1_KBM feeds the engine's own PC keyboard layer; D1_KBM_MAP rebinds it | The engine already has a keyboard layer; it is filled in and can be rebound. |
+| Input | d1: keys pressed after a mouse click reach the game with the PC layout (#20) | Keyboard input kept working after a click. |
+| Input | d1: contributor fixes (cursor under the pointer, engine-following frame guard, keyboard prompts) (#25) | Contributor fixes to the mouse cursor, frame guard and keyboard prompts. |
+| Input | d1: mouse fixes: menu cursor at screen edges, aim latch, chorded buttons (#41) | Menu cursor, aim and chorded buttons behave with a mouse. |
+| Input | d1: F presses L1 and R1 together for Super (#65) | Super needs both buttons at once. |
+| Input | d1: Backspace skips cutscenes in the PC layout (circle), and the controls list says how (#60) | Cutscenes can be skipped from the keyboard. |
+| Input | d1: pass keys through overlays with D1_VIDEO=0 and guard null Sparrow write (#43) | Keys reach the game through overlays; a null component write no longer crashes. |
+| Input | d1: AMD block-format fallback, stale-node guard, master volume, no input while unfocused (#56) | Window focus no longer sends input to the game; AMD cards get a texture format fallback; a stale-node crash guard. |
+| Input | d1: PC client: fatal-path stability, hitch halt knob, audio sync, PC layout with raw mouse look (#9) | The PC keyboard-and-mouse layout and host-paced audio. |
+| Input | d1: play trace recorder and replay, Linux/macOS mouse, F1 test teleport (#54) | Repeatable input for testing, and the mouse on Linux and macOS. |
+| Input | video: implement IsReadablePtr on Linux so the FOV slider works (#57) | The field-of-view slider works on Linux. |
+| Settings | d1: F10 settings panel with tabs: field of view, FSR, mouse, key rebinding, stats overlay (#35) | Video and input settings in the game. |
+| Settings | d1: maintenance notice over the game, and a Tester tab in the F10 panel (#74); d1: a Report a problem button in the F10 panel (#76) | The launcher can show a notice in game, and testers can send a report with a screenshot. |
+| Settings | d1: the network settings live in the Network section (#28) | Network keys sit in the Network section of the config. |
+| Settings | d1: Discord presence status file, 01.33 display version, guest signal frame and guest fault logging (#29) | Project Tiger's Discord presence shows the mission; the game reports 01.33; guest signal handlers and faults are logged. |
+| Settings | discord: D1_DISCORD shows a Project Tiger presence (#27) | Discord rich presence for the project. |
+| Networking | d1: contained network, so play on our servers needs no network setup (#32) | The emulator reaches one local relay and nothing else, with no adapter or hosts-file change. |
+| Networking | d1: D1_NET_DIAG logs each socket's receive and send activity; it keeps the socket error code its callers read | Diagnoses network jobs that stall. |
+| Networking | d1: flush the log right after the contained network lines (#42) | The contained-network lines survive a crash. |
+| Networking | d1: contained network moves guest ports below 1024 by D1_NET_LOW_PORT_OFFSET (Wine/Proton) (#49) | Low guest ports cannot be bound without privileges there. |
+| Networking | net: contained network on 127.0.0.1 with a host-port allow-list (Macs) (#66) | macOS has no extra loopback addresses by default. |
+| Networking | net: fireteam invitations and an address per player (#77); d1: an invitation is a corner notification, then the game's own dialog (#83); d1: teleport works for a fireteam guest too (#82) | Fireteam invitations and joining work in the contained network. |
+| Networking | d1: fstat falls back when the host handle query fails (Proton start fatal) (#61) | Start-up failed under Proton. |
+| Networking | np_party: log the party callback stub once (#94) | Stops a repeated log line. |
+| Stability | fiber: end a new fiber's frame-pointer chain with a zero record (the 0x5d3c0 crash) (#26) | The game's call-stack capture ran off the end of a fiber's stack. |
+| Stability | d1: an exiting thread keeps its stack until its host thread has ended (#33); d1: a log file that can't be opened no longer aborts shadPS4 (#36) | Two host crashes. |
+| Stability | d1: an unhandled fault writes d1_crash.txt with the faulting thread's stack (#40) | Crash reports carry the stack. |
+| Stability | d1: guard null entity-bucket pointer at eboot+0x4cd7ea (#45); null guards for the handle-slot crashes at eboot+0x336B67 and +0xD2348 (#55) | Crashes in the game's entity and handle code. |
+| Stability | d1: frame-rate guard skips game pointers that aren't mapped (#48); guard the title's call-stack capture across host frames (#50); expand guest-fault thread and queue diagnostics (#51) | Crashes and diagnostics in the frame guard, call-stack capture and guest faults. |
+| Stability | d1: crash guards (handle unhook, cast out), ImGui input lock, hidden start (#59); crash guards for the European and Japanese versions (#84) | More crashes in the game's own code, in every region's build. |
+| Stability | d1: the D1 fixes for every known Destiny 1 region, gated on the 56578 executable (#30) | The fixes apply to each region's executable. |
+| Stability | d1: cast character ground probes at once, no background job (#73) | A physics job was a source of stalls. |
+| Stability | tests: skip bind-to-any where the third loopback address is missing (#72); d1: teleport: read and write game memory on Linux (#71) | A test skip, and the F10 teleport on Linux. |
+| Graphics | d1: a guest stencil clear honours the stencil write mask (D1_STENCIL_CLEAR_MASK) (#16) | The sight reticle. |
+| Graphics | d1: real occlusion queries behind D1_OCCLUSION (#14), counting only the draws inside a query (#15), occlusion queries stop holding up the frame (#85) | Lens flares and glare no longer show through walls, without a GPU wait on every query. |
+| Graphics | d1: a 2D array copied into a volume writes only its own slices (colour-grading LUT) (#37) | Completes the colour-grading LUT fix. |
+| Graphics | d1: 8-bit sRGB images stored as Unorm with shader-side conversion (NVIDIA) (#38) | Some NVIDIA drivers mishandled the format. |
+| Graphics | d1: D1_ANISOTROPY=N forces anisotropic filtering on mipmapped textures (#34) | Sharper textures at an angle. |
+| Graphics | d1: lens flare counts no longer stop the frame (#89); d1: the Director's map is right above 1080p (#88) | Frame stalls and the map's size above 1080p. |
+| Graphics | d1: a slice set without a record has an empty content mask (#79); d1: name the picture copy in the crash file (#78); d1: a vertex input the mesh does not have no longer loses the GPU (#80); d1: name the draw that lost the GPU, and end instead of freezing (#81) | GPU-loss crashes and their reports. |
+| Performance | d1: cheaper per-draw CPU path (D1_DRAW_STATS, D1_DRAW_FAST, D1_GPU_WAIT_YIELD) (#7) | Less CPU time per draw. |
+| Performance | d1: speed-ups, scope zoom, Exit game, unlock-flag probe (#58) | Faster drawing and a game-exit button. |
+| Performance | vulkan: an option to build pipelines in the background (#86) | Pipeline compiles no longer freeze the frame. |
+| Performance | build: Windows builds use a recorded speed profile (#87) | Profile-guided Windows builds. |
+| Audio | d1: the audio tap writes silence for gaps so it tracks wall-clock time (#18) | Recordings stay in time with the game. |
+| Gameplay | d1: using an Ammo Synthesis fills the ammunition (#90) | The item refills the ammunition it names. |
+| Gameplay | d1: test-only Teleport forward in the F10 panel (D1_TELEPORT) (#52) | A tester tool. |
+| Screenshots | d1: D1_SCREENSHOT_TOAST=0 saves screenshots without the notification, off the draw scheduler (#17) | Lab runs take screenshots without a hitch. |
+| Upstream | d1: move onto upstream 7508495b with the PC QoL, frame-rate and log fixes (#19) | The fork was rebased onto a newer shadPS4. |
+| Upstream | upstream: texture GC race, mapped-range walk and sx_lock fixes (#93) | Three shadPS4 fixes picked from upstream (#5820, #5796, #5821). |
+| CI | ci: green d1 push builds and a rolling d1-latest pre-release (#46); ci: d1-latest runs again after the repository rename (#69); ci: macOS build runs again with the newer sccache (#70); ci: d1-latest carries the macOS build too (#95) | `d1-latest` carries Windows, Linux and macOS builds. |
+| Docs | d1: contributor guide, pull request template and AGENTS.md; d1: document the CI-tested Linux build (#47); README credits and live progress badge (#1) | Documentation. |
 
 ## Building
 
 ### Prebuilt binaries
 
-Every push to `d1` that builds and passes its tests replaces the
-[`d1-latest` pre-release](https://github.com/p3n1cillin/d1reimagined-shadps4/releases/tag/d1-latest):
-`shadps4-d1-win64.zip` (`shadPS4.exe`), `shadps4-d1-linux-appimage.zip` (the AppImage) and
-`SHA256SUMS.txt`. It is the emulator only. Tester releases of D1 Reimagined, with the servers and the
-launcher, come from [d1reimagined-source](https://github.com/p3n1cillin/d1reimagined-source/releases).
-CI builds macOS only when the workflow is started by hand (Actions, Build and Release, Run workflow),
-because macOS runners are often unavailable.
+Every push to `d1` that builds and passes its tests (Windows, Linux and macOS) replaces the
+[`d1-latest` pre-release](https://github.com/p3n1cillin/project-tiger-shadps4/releases/tag/d1-latest):
+`shadps4-d1-win64.zip` (`shadPS4.exe`), `shadps4-d1-linux-appimage.zip` (the AppImage),
+`shadps4-d1-macos.zip` and `SHA256SUMS.txt`. It is the emulator only. Project Tiger's tester releases
+(built every 6 hours when CI is green) bundle this emulator for Windows, Linux and macOS with the servers and
+the launcher; they come from [project-tiger-source](https://github.com/p3n1cillin/project-tiger-source/releases).
 
 ### Windows (the reference setup)
 
@@ -39,8 +99,8 @@ Requirements: Visual Studio 2022 Build Tools (C++ workload and Windows SDK), CMa
 Ninja, and LLVM/clang-cl (the reference build uses LLVM 23.1.3). Clone with submodules:
 
 ```
-git clone --recursive -b d1 https://github.com/p3n1cillin/d1reimagined-shadps4.git
-cd d1reimagined-shadps4
+git clone --recursive -b d1 https://github.com/p3n1cillin/project-tiger-shadps4.git
+cd project-tiger-shadps4
 d1\Build-D1ShadPS4.cmd
 ```
 
@@ -81,8 +141,8 @@ For GCC instead, install `gcc-14` in place of `clang-19` and skip the apt.llvm.o
 Build with Clang:
 
 ```
-git clone --recursive -b d1 https://github.com/p3n1cillin/d1reimagined-shadps4.git
-cd d1reimagined-shadps4
+git clone --recursive -b d1 https://github.com/p3n1cillin/project-tiger-shadps4.git
+cd project-tiger-shadps4
 cmake -S . -B build-d1 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 \
     -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=mold \
     -DENABLE_DISCORD_RPC=ON -DENABLE_UPDATER=OFF
@@ -108,7 +168,7 @@ the `Network` section: the emulator reads them from `General` only to migrate an
 | Key | Value | Why |
 |---|---|---|
 | `Network.shad_net_enabled` | `true` | The game's PSN-side calls go to the project's local shadNet server. |
-| `Network.shadnet_server` | `127.0.0.1:31313` | The project's `shadnet-server` (in d1reimagined-source). Never the public shadNet server. |
+| `Network.shadnet_server` | `127.0.0.1:31313` | The project's `shadnet-server` (in project-tiger-source). Never the public shadNet server. |
 | `Network.shadnet_webapi_server` | `http://127.0.0.1:31315` | Same, for the web API. |
 | `Network.connected_to_network` | `true` | The game signs on to the project's local servers. |
 | `Network.enable_upnp` | `false` | Nothing should open ports on your router. |
@@ -131,7 +191,7 @@ All are off unless set. None of them changes behaviour that upstream games rely 
 | `D1_NATIVE_VIDEO_TRACE=1` | With the native-settings experiment, logs a bounded set of string lookup results and invalid candidate entry addresses. Uses matched 56578 instructions and leaves lookup results unchanged; avoids attaching an exception debugger during menu loading. Off by default. |
 | `D1_PLAYTRACE=<path>` | Default off. Records a d1-playtrace v1 text file (pad 0, the D1 PC layer's mouse and Esc actions, mouse motion, frame times, the local Guardian's position, and events) at `D1_PLAYTRACE_HZ` (default 30, clamped 5-60) to `<path>`; no screen, audio, text entry or account data. `D1_PLAYTRACE_MAX_MB` (default 200) caps the size. See [PLAYTRACE.md](PLAYTRACE.md). |
 | `D1_PADREPLAY=<trace>` | Default off. Feeds a play trace's samples into pad 0 and the D1 PC layer by time (open loop) in place of live input, until the trace ends. `D1_PLAYTRACE_SELFTEST=1` writes and re-parses 10 synthetic trace lines at the first pad read and logs the result. |
-| `D1_DISCORD=1` | Discord rich presence for the project: "Destiny 1 Reimagined" with the project's mark, and the time since the game started. It starts even with the emulator's own `discord_rpc_enabled` off; without it, upstream's presence (title and store cover) runs only when that setting is on. The emulator talks only to the Discord app on this PC, over its local pipe; Discord itself fetches the image. `D1_DISCORD_STATE=TEXT` adds a second line (up to 127 bytes). `D1_DISCORD_APP_ID=ID` (17 to 20 digits) uses another Discord application, whose name Discord shows as "Playing <name>"; the default is the D1 Reimagined application (id 1564403399628423330), whose art assets are `logo`, `orbit`, `mission` and `tower`. `D1_DISCORD_STATUS_FILE=PATH` follows a status file the servers or launcher write (see below). |
+| `D1_DISCORD=1` | Discord rich presence for the project: "Project Tiger" with the project's mark, and the time since the game started. It starts even with the emulator's own `discord_rpc_enabled` off; without it, upstream's presence (title and store cover) runs only when that setting is on. The emulator talks only to the Discord app on this PC, over its local pipe; Discord itself fetches the image. `D1_DISCORD_STATE=TEXT` adds a second line (up to 127 bytes). `D1_DISCORD_APP_ID=ID` (17 to 20 digits) uses another Discord application, whose name Discord shows as "Playing <name>"; the default is the Project Tiger application (id 1564403399628423330), whose art assets are `logo`, `orbit`, `mission` and `tower`. `D1_DISCORD_STATUS_FILE=PATH` follows a status file the servers or launcher write (see below). |
 | `D1_GUEST_SIGNAL_FRAME=0` | Default on. Guest signal and exception handlers (`sceKernelInstallExceptionHandler`, `sigaction`) are entered through a trampoline that pushes a zero frame record, so the game's 64-deep rbp-chain stack walk (eboot+0x5d3c0 in build 56578) stops at the handler instead of running into host frames and faulting. `0` keeps the old direct call. Each distinct (signal, rip) pair is logged once, at most 20 lines a run: `D1 guest signal: sig={} si_addr={} rip={} handler={} default={}`. On Windows an access violation that reaches the guest handler also logs the real data address, once per rip: `D1 guest fault: rip={} access={read|write|exec} addr={} rax={} rbx={} rcx={} rdx={} rsi={} rdi={} rbp={} rsp={} r12={} r13={} r15={}` (`si_addr` still carries the rip). If the same (signal, rip) is dispatched again, the handler returned without fixing it, and `D1 guest fault repeats at rip={} sig={} (the guest handler returned without fixing it)` is logged once. Both share the 20-line cap. |
 | `D1_GUEST_FAULT_DUMP=1` | Default off. Windows only. For the first guest access violation at each rip (same dedup and 20-line cap as `D1 guest fault`), also logs memory read through a committed-and-readable check (`unreadable` if not): `D1 guest fault dump: {label} @{addr}: {hex}` with 64 bytes at rdx+rcx-0x40, rdx+rcx and rdx+rcx+0x40 (labels `block n-1`, `block n`, `block n+1`), `D1 guest fault dump: pending @{addr}: {count}` for the dword at r15+0x18000, `entry {i}` (64 bytes at r15+i*0x600, i below min(count, 16)), `rsi` and `r13` (64 bytes each). The register roles are those at eboot+0x4cd7ea in build 56578. At the first dumped fault of the process it also logs `D1 guest fault thread: {name} rip= rsp= rdi= r12=` for every other guest thread (up to 64, suspended one at a time, logged after all are resumed; `in producer 0x4d12b0..0x4d15d0` when rip is inside the build 56578 queue producer, relative to the eboot base printed in a `D1 guest fault thread: N of M threads read, eboot base=` line), then sleeps 50 ms and logs `rsi after 50ms` and `pending after 50ms` for the faulting entry. The snapshot and the 50 ms wait run on the faulting thread before the guest's own handler, so this knob changes fault timing: a diagnostic, never a default. |
 | `D1_GUEST_IP=a.b.c.d` | The guest's own IP address. Used only if it belongs to this machine; otherwise a UDP route probe picks it (nothing is sent). With `D1_NET_CONTAINED` it is the address shown to the guest (default `10.77.0.2`) and needs no adapter. |
@@ -211,7 +271,7 @@ All are off unless set. None of them changes behaviour that upstream games rely 
 | `D1_HITCH_HALT=0` | The game's hitch detector (thread BLOCK_DETECT, 0x92A3D0) halts it with RELEASE_VHALT when a watched job stalls past its limit. That never happens on a console, but on a loaded PC it can. With `0` it takes its report-only branch instead and the game carries on with its own recovery (cine-live10: a 53 s stall under disk load, then the halt during the repair). `1` only logs each stall. Unset: no detour, the game halts as on the console. |
 | `D1_SPARROW_NULL_GUARD=0` | Default on for build 56578: redirects a null component write (`mov byte [r13+0xc],1` at `eboot+0x7423df` when `r13 == 0` after component lookup `0x3090d0`) on Sparrow summon to a scratch sink instead of faulting with `0xC0000005`. Set `0` to keep the unguarded write. |
 | `D1_ENTITY_BUCKET_NULL_GUARD=0` | Default on for build 56578: skips a pending entity-bucket item update (`eboot+0x4cd7ea..0x4cd7fa`) when the resolved bucket pointer `rdi` is null (`0`) instead of faulting at `and rbx,[rdi+rax+8]` (`0xC0000005`). Set `0` to keep the unguarded read. |
-| `D1_HANDLE_SLOT_NULL_GUARD=0` | Default on for build 56578: two more handle-to-slot lookup users. At `eboot+0x336b67` a null page pointer `rdi` skips the entry (loop increment `0x336c60`, loop index `rbx` restored from `[rbp-80]`); at `eboot+0xd2348` a null object `rcx` takes the function's own cleared-slot path (`0xd234d`) instead of faulting. Set `0` to keep the crashes. |
+| `D1_HANDLE_SLOT_NULL_GUARD=0` | Default on for build 56578: two more handle-to-slot lookup users. At `eboot+0x336b67` a null page pointer `rdi` skips the entry (loop increment `0x336c60`, loop index `rbx` reloaded from `[rbp-80]`); at `eboot+0xd2348` a null object `rcx` takes the function's own cleared-slot path (`0xd234d`) instead of faulting. Set `0` to keep the crashes. |
 | `D1_OVERLAY_KEYS=1` | With `D1_PC_LAYOUT=1`, key and mouse presses reach the game even while an ImGui window reports that it wants input, unless the Video panel is open or an overlay is taking text. A mouse click left ImGui claiming the keyboard, so the next key presses (moving while firing) never reached the pad until pressed again. `1` restores the earlier behaviour. |
 | `D1_MOUSE_CURSOR_ABS=1` | With `D1_MOUSE_CURSOR` (or `D1_PC_LAYOUT`): the menu cursor is placed where the host pointer is, instead of moving by the mouse's travel, so the game's circle stays under the Windows pointer and a click lands on what is under it. The cursor's coordinate space is `D1_MOUSE_CURSOR_SPACE=WxH` (measured 1920x1080 on 56578); without it the first frames are used to detect it. |
 | `D1_MOUSE_CURSOR_SPACE=WxH` | The game's menu-cursor coordinate space for `D1_MOUSE_CURSOR_ABS`. |
@@ -242,7 +302,7 @@ All are off or unset unless a variable is set; unset keeps upstream's setting fr
 
 ## Measuring the draw path
 
-Destiny is draw-heavy. Bungie's renderer talks (Tatarchuk, GDC 2015 and 2017; SIGGRAPH 2013 and 2014;
+Destiny is draw-heavy. The game's renderer talks (Tatarchuk, GDC 2015 and 2017; SIGGRAPH 2013 and 2014;
 Genova, GDC 2015) describe many small command buffers per view and render stage, 3,100-9,000 shader
 techniques a frame, each gear piece drawn about five times, and the same state re-bound at the start
 of each command buffer. The emulator turns every one of those draws into Vulkan commands on a single
@@ -335,7 +395,7 @@ The native test, on the same build:
 ## How it fits together
 
 The rest of the environment lives in
-[d1reimagined-source](https://github.com/p3n1cillin/d1reimagined-source):
+[project-tiger-source](https://github.com/p3n1cillin/project-tiger-source):
 
 - `ps4/BOOTSTRAP.md`: the whole setup, from your own console dump to a first boot;
 - `ps4/d1-server`: the Rust servers the game talks to (`d1-responder`, `d1-activity-host`,
@@ -348,7 +408,7 @@ The rest of the environment lives in
 ## What is not here
 
 - **The game.** Dump your own copy from a console you own (`ps4/capture-rig/CFW-DUMP-RUNBOOK.md`
-  in d1reimagined-source). No game files, patches of game files, or extracted assets are ever
+  in project-tiger-source). No game files, patches of game files, or extracted assets are ever
   committed to either repository.
 - **System modules and firmware.** shadPS4 loads some system libraries from `user/sys_modules`;
   they come from your own console as well.
@@ -361,8 +421,8 @@ Everything outside the `d1` commits is the work of the [shadPS4 Emulator Project
 and its contributors, including shadNet, its PSN replacement, which grew out of the rpcsn Project's
 RPCN. This build only adds the Destiny-specific fixes listed above. The services and research it
 runs against build on aknumbers' [Destiny 1 Preservation Project](https://gitlab.com/aknumbers).
-Everyone whose work D1 Reimagined uses is named in
-[CREDITS.md](https://github.com/p3n1cillin/d1reimagined-source/blob/main/CREDITS.md).
+Everyone whose work Project Tiger uses is named in
+[CREDITS.md](https://github.com/p3n1cillin/project-tiger-source/blob/main/CREDITS.md).
 
 ## Contributing
 
@@ -378,7 +438,7 @@ Rendering, stability and performance problems that also happen on upstream shadP
 [upstream](https://github.com/shadps4-emu/shadPS4), and fixes that aren't Destiny-specific are worth
 sending there too, following its [CONTRIBUTING.md](../CONTRIBUTING.md) (including its A.I. rules).
 Project-wide tasks and research live in
-[d1reimagined-source](https://github.com/p3n1cillin/d1reimagined-source/issues). Working with an AI
+[project-tiger-source](https://github.com/p3n1cillin/project-tiger-source/issues). Working with an AI
 agent? Point it at [AGENTS.md](../AGENTS.md).
 
 ## Maintenance notice and Tester tab
@@ -445,8 +505,8 @@ is optional:
 
 ```json
 {"details": "A Guardian Rises", "state": "Story mission · Cosmodrome, Earth",
- "large_image": "mission", "large_text": "D1 Reimagined",
- "small_image": "logo", "small_text": "D1 Reimagined tester build",
+ "large_image": "mission", "large_text": "Project Tiger",
+ "small_image": "logo", "small_text": "Project Tiger tester build",
  "start": 1796352000, "updated": 1796352000123}
 ```
 
