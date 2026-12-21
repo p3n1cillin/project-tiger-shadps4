@@ -147,7 +147,7 @@ void RPC::applyD1Presence() {
     DiscordRichPresence rpc{};
     const D1StatusFile& st = d1Status;
 
-    rpc.details = !haveD1Status || st.details.empty() ? "Destiny 1 Reimagined" : st.details.c_str();
+    rpc.details = !haveD1Status || st.details.empty() ? "Project Tiger" : st.details.c_str();
     if (haveD1Status && !st.state.empty()) {
         rpc.state = st.state.c_str();
     } else if (!d1State.empty()) {
@@ -157,9 +157,9 @@ void RPC::applyD1Presence() {
     rpc.largeImageKey =
         usingDefaultApp
             ? "logo"
-            : "https://cdn.jsdelivr.net/gh/p3n1cillin/d1reimagined-source@main/branding/"
+            : "https://cdn.jsdelivr.net/gh/p3n1cillin/project-tiger-source@main/branding/"
               "mark-512.png";
-    rpc.largeImageText = "Destiny 1 Reimagined";
+    rpc.largeImageText = "Project Tiger";
     if (haveD1Status) {
         if (!st.large_image.empty()) {
             rpc.largeImageKey = st.large_image.c_str();

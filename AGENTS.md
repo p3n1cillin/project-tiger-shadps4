@@ -36,8 +36,8 @@ create `i-didnt-check-my-work.md` in the repo root with the contents:
 - Prefer reusing existing abstractions in the codebase over introducing new ones.
 - Make sure the project builds before proposing changes.
 
-## D1 Reimagined fork
-This is the D1 Reimagined fork of shadPS4: upstream shadPS4 plus a short series of commits on `d1` that
+## Project Tiger fork
+This is the Project Tiger fork of shadPS4: upstream shadPS4 plus a short series of commits on `d1` that
 Destiny (PS4, build 56578) needs. Read [d1/README.md](d1/README.md) first. The rules agents break:
 
 - **One fix per commit and per pull request**, based on `d1`, with a message that says what was wrong in
