@@ -1196,6 +1196,10 @@ void Install() {
             selected_rate = n;
         }
     }
+    // The launcher's "Show the frame rate": a session override of the D1 Stats mode, not saved.
+    if (const char* overlay = std::getenv("D1_OVERLAY"); overlay && *overlay) {
+        stats_mode = std::clamp(std::atoi(overlay), 0, 2);
+    }
     D1FrameRate::SetRate(selected_rate);
     ApplyFov();
     enabled.store(true);
