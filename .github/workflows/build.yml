@@ -226,7 +226,6 @@ jobs:
       with:
         append-timestamp: false
         create-symlink: true
-        max-size: 500M
         key: ${{env.cache-name}}-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}
         max-size: 500M
         variant: sccache
