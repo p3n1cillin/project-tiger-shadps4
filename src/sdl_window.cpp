@@ -532,7 +532,8 @@ void WindowSDL::WaitEvent() {
         if (DebugState.IsGuestThreadsPaused()) {
             LOG_INFO(Frontend, "Game Resumed");
             DebugState.ResumeGuestThreads();
-        } else {
+        } else if (const char* v = std::getenv("D1_PAUSE_KEY"); v && std::strcmp(v, "1") == 0) {
+            // D1: a paused game looks hung, so only a developer may pause it.
             LOG_INFO(Frontend, "Game Paused");
             DebugState.PauseGuestThreads();
         }
