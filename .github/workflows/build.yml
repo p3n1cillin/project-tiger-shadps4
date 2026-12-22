@@ -81,7 +81,7 @@ jobs:
       matrix:
         # d1: macOS arm64 runners are often not acquired at all ("capacity constraints"), which
         # cancelled the job and marked every push to d1 failed. macOS runs on manual runs only.
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest", "ubuntu-latest", "macos-26"]' || '["windows-latest", "ubuntu-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest", "ubuntu-latest", "macos-15"]' || '["windows-latest", "ubuntu-latest"]') }}
 
     steps:
       - name: Checkout repository
@@ -202,7 +202,7 @@ jobs:
   macos-sdl:
     # d1: manual runs, and every push to d1 in this repository so d1-latest carries a macOS build too.
     if: github.event_name == 'workflow_dispatch' || (github.repository == 'p3n1cillin/project-tiger-shadps4' && github.ref == 'refs/heads/d1' && github.event_name == 'push')
-    runs-on: macos-26
+    runs-on: macos-15
     needs: get-info
     steps:
     - uses: actions/checkout@v6
