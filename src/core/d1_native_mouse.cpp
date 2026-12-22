@@ -86,6 +86,8 @@ namespace Core::D1NativeMouse {
 namespace {
 
 constexpr u64 CursorSite = 0x985D00;
+constexpr u64 RenderWidth = 0x18DCC58; // the game's render size (d1_frame_rate.cpp)
+constexpr u64 RenderHeight = 0x18DCC5C;
 constexpr std::array<u8, 7> CursorSpan = {0x41, 0x8B, 0x9F, 0x10, 0x02, 0x00, 0x00};
 std::atomic<int> g_probe_hits{0};
 [[maybe_unused]] float g_sensitivity = 1.0f;
@@ -369,9 +371,10 @@ bool SetRelativeMode(bool on) {
 
 /// D1 (Platinum Banner): D1_MOUSE_CURSOR_ABS=1. The menu cursor is placed where the host pointer
 /// is over the game picture, instead of being moved by the pointer's travel, so the two cannot
-/// drift apart. The cursor's coordinate space is D1_MOUSE_CURSOR_SPACE=WxH; without it the first
-/// position seen is taken as the centre. It only writes when the pointer moved, so a pad's stick
-/// still moves the cursor.
+/// drift apart. The cursor's coordinate space is the game's render size (the middle is 960,540 at
+/// 1920x1080 and 1280,720 at 2560x1440), or D1_MOUSE_CURSOR_SPACE=WxH. A menu's first cursor
+/// position is not always the middle: the character creator starts left of it. It only writes when
+/// the pointer moved, so a pad's stick still moves the cursor.
 bool MoveCursorAbsolute(D1DetourRegisters* regs) {
     float xy[2];
     std::memcpy(xy, reinterpret_cast<const void*>(regs->r15 + 0x350), sizeof(xy));
@@ -387,12 +390,12 @@ bool MoveCursorAbsolute(D1DetourRegisters* regs) {
     if (g_raw) {
         SetRelativeMode(false);
     }
-    if (g_space_w <= 0.0f || g_space_h <= 0.0f) {
-        g_space_w = xy[0] * 2.0f;
-        g_space_h = xy[1] * 2.0f;
-        LOG_INFO(Input, "D1 mouse: cursor space taken as {} x {} (first position as centre)",
-                 g_space_w, g_space_h);
-        if (g_space_w <= 0.0f || g_space_h <= 0.0f) {
+    float space_w = g_space_w, space_h = g_space_h;
+    if (space_w <= 0.0f || space_h <= 0.0f) {
+        const u64 base = MemoryPatcher::g_eboot_address;
+        space_w = *reinterpret_cast<const u16*>(base + RenderWidth);
+        space_h = *reinterpret_cast<const u16*>(base + RenderHeight);
+        if (space_w <= 0.0f || space_h <= 0.0f) {
             return true;
         }
     }
@@ -433,7 +436,7 @@ bool MoveCursorAbsolute(D1DetourRegisters* regs) {
         return true;
     }
     // The game picture keeps its aspect ratio inside the client area.
-    const float aspect = g_space_w / g_space_h;
+    const float aspect = space_w / space_h;
     float iw = cw, ih = cw / aspect;
     if (ih > ch) {
         ih = ch;
@@ -444,8 +447,8 @@ bool MoveCursorAbsolute(D1DetourRegisters* regs) {
     if (nx < 0.0f || nx > 1.0f || ny < 0.0f || ny > 1.0f) {
         return true; // outside the picture
     }
-    xy[0] = nx * g_space_w;
-    xy[1] = ny * g_space_h;
+    xy[0] = nx * space_w;
+    xy[1] = ny * space_h;
     std::memcpy(reinterpret_cast<void*>(regs->r15 + 0x350), xy, sizeof(xy));
     return true;
 }
