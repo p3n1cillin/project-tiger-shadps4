@@ -177,6 +177,12 @@ public:
         TouchImage(image);
         TrackImage(image_id);
         RefreshImage(image);
+        if (image.IsUntracked() && True(image.flags & ImageFlagBits::Registered)) {
+            // D1: the guest wrote to it since TrackImage; its next writes will not fault, so upload
+            // it again on the next use.
+            std::scoped_lock lk{image.mutex};
+            image.flags |= ImageFlagBits::CpuDirty;
+        }
     }
 
     /// Resolves overlap between existing cache image and pending merged image

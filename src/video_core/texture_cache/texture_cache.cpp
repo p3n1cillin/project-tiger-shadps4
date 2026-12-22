@@ -1295,6 +1295,13 @@ void TextureCache::RefreshImage(Image& image) {
 
     scheduler.EndRendering();
 
+    {
+        // D1: cleared before guest memory is read, so a guest write during the upload stays marked.
+        // Clearing it after lost that write, and new letters in the text atlas with it.
+        std::scoped_lock lk{image.mutex};
+        image.flags &= ~ImageFlagBits::Dirty;
+    }
+
     const auto [in_buffer, in_offset] =
         buffer_cache.ObtainBufferForImage(image.info.guest_address, image.info.guest_size);
     if (Vulkan::D1Fault::Step()) {
