@@ -179,9 +179,11 @@ public:
         RefreshImage(image);
         if (image.IsUntracked() && True(image.flags & ImageFlagBits::Registered)) {
             // D1: the guest wrote to it since TrackImage; its next writes will not fault, so upload
-            // it again on the next use.
+            // it again on the next use. A "maybe" (a neighbour in the page) keeps its hash check.
             std::scoped_lock lk{image.mutex};
-            image.flags |= ImageFlagBits::CpuDirty;
+            if (False(image.flags & ImageFlagBits::MaybeCpuDirty)) {
+                image.flags |= ImageFlagBits::CpuDirty;
+            }
         }
     }
 
