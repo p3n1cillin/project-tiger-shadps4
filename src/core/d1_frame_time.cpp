@@ -316,13 +316,25 @@ void PS4_SYSV_ABI DirectorBefore(D1DetourRegisters* regs, u64) {
         d.last_run_ns = d.last_change_ns = now;
         return; // the engine's h, once
     }
-    if (ticks != d.seen_ticks) {
+    const bool ticked = ticks != d.seen_ticks;
+    if (ticked) {
         d.seen_ticks = ticks;
         d.last_change_ns = now;
     }
     d.stall = Paused() || now - d.last_change_ns > StallNs;
     if (d.stall) {
         Count(c.stall_runs);
+    }
+    // D1_INTERP_FOLLOW_TICK=1 (test): the camera follows only on frames with a simulation tick, so
+    // a vehicle, which moves only then, keeps its place in the view.
+    static const bool follow_tick = [] {
+        const char* v = std::getenv("D1_INTERP_FOLLOW_TICK");
+        return v && *v == '1';
+    }();
+    if (follow_tick && !ticked && !d.stall) {
+        SetXmm0(regs, 0.0005f); // the time is owed to the next tick's frame
+        Count(c.runs);
+        return;
     }
     if (!g_director_h.load(std::memory_order_relaxed)) {
         SetXmm0(regs, std::clamp((now - d.last_run_ns) * 1e-9f, 0.0005f, 0.1f));
