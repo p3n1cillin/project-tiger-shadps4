@@ -76,6 +76,7 @@ Each change is a commit on `d1` (most arrive as a numbered pull request), with t
 | Audio | d1: the audio tap writes silence for gaps so it tracks wall-clock time (#18) | Recordings stay in time with the game. |
 | Gameplay | d1: using an Ammo Synthesis fills the ammunition (#90) | The item refills the ammunition it names. |
 | Gameplay | d1: test-only Teleport forward in the F10 panel (D1_TELEPORT) (#52) | A tester tool. |
+| Start | d1: retry the backing memory allocation when Windows is briefly out of resources | Starts died with "Insufficient system resources". |
 | Screenshots | d1: D1_SCREENSHOT_TOAST=0 saves screenshots without the notification, off the draw scheduler (#17) | Lab runs take screenshots without a hitch. |
 | Upstream | d1: move onto upstream 7508495b with the PC QoL, frame-rate and log fixes (#19) | The fork was rebased onto a newer shadPS4. |
 | Upstream | upstream: texture GC race, mapped-range walk and sx_lock fixes (#93) | Three shadPS4 fixes picked from upstream (#5820, #5796, #5821). |

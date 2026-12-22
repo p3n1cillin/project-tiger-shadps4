@@ -198,9 +198,29 @@ struct AddressSpace::Impl {
                        EmulatorSettings.GetExtraFmemInMBytes() * 1_MB;
 
         // Allocate backing file that represents the total physical memory.
-        backing_handle = CreateFileMapping2(INVALID_HANDLE_VALUE, nullptr, FILE_MAP_ALL_ACCESS,
-                                            PAGE_EXECUTE_READWRITE, SEC_COMMIT, BackingSize,
-                                            nullptr, nullptr, 0);
+        // D1: Windows can briefly refuse this commit with enough memory free, so retry.
+        const u64 start = GetTickCount64();
+        bool retried = false;
+        while (true) {
+            backing_handle = CreateFileMapping2(INVALID_HANDLE_VALUE, nullptr, FILE_MAP_ALL_ACCESS,
+                                                PAGE_EXECUTE_READWRITE, SEC_COMMIT, BackingSize,
+                                                nullptr, nullptr, 0);
+            const DWORD error = GetLastError();
+            if (backing_handle ||
+                (error != ERROR_NO_SYSTEM_RESOURCES && error != ERROR_COMMITMENT_LIMIT) ||
+                GetTickCount64() - start >= 20000) {
+                break;
+            }
+            if (!retried) {
+                LOG_WARNING(Core, "Backing memory allocation failed, retrying: {}",
+                            Common::GetLastErrorMsg());
+                retried = true;
+            }
+            Sleep(500);
+        }
+        if (backing_handle && retried) {
+            LOG_WARNING(Core, "Backing memory allocated after {} ms", GetTickCount64() - start);
+        }
 
         ASSERT_MSG(backing_handle, "{}", Common::GetLastErrorMsg());
         // Allocate a virtual memory for the backing file map as placeholder
