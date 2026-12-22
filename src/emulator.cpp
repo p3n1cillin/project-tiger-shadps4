@@ -560,10 +560,16 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         LOG_INFO(Config, "Total RAM: {} GB", std::round(ram.total_Bytes() / pow(1024, 3)));
         LOG_INFO(Config, "Operating System: {}", os.name());
     }};
-    const auto hardware_logged = log_hardware.get_future();
+    auto hardware_logged = log_hardware.get_future();
     std::thread{std::move(log_hardware)}.detach();
     if (hardware_logged.wait_for(std::chrono::seconds(10)) == std::future_status::timeout) {
         LOG_WARNING(Config, "Hardware query is not answering, starting without it");
+    } else {
+        try {
+            hardware_logged.get();
+        } catch (const std::exception& e) {
+            LOG_WARNING(Config, "Hardware query failed: {}", e.what());
+        }
     }
 
     if (param_sfo_exists) {
