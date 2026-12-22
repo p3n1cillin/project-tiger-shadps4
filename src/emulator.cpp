@@ -5,6 +5,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <set>
 #include <sstream>
@@ -546,16 +547,24 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     LOG_INFO(Config, "Vulkan PipelineCacheArchived: {}",
              EmulatorSettings.IsPipelineCacheArchived());
 
-    hwinfo::Memory ram;
-    hwinfo::OS os;
-    const auto cpus = hwinfo::getAllCPUs();
-    for (const auto& cpu : cpus) {
-        LOG_INFO(Config, "CPU Model: {}", cpu.modelName());
-        LOG_INFO(Config, "CPU Physical Cores: {}, Logical Cores: {}", cpu.numPhysicalCores(),
-                 cpu.numLogicalCores());
+    // D1: these WMI queries only feed the log and can hang, so the start waits 10 s at most.
+    std::packaged_task<void()> log_hardware{[] {
+        hwinfo::Memory ram;
+        hwinfo::OS os;
+        const auto cpus = hwinfo::getAllCPUs();
+        for (const auto& cpu : cpus) {
+            LOG_INFO(Config, "CPU Model: {}", cpu.modelName());
+            LOG_INFO(Config, "CPU Physical Cores: {}, Logical Cores: {}", cpu.numPhysicalCores(),
+                     cpu.numLogicalCores());
+        }
+        LOG_INFO(Config, "Total RAM: {} GB", std::round(ram.total_Bytes() / pow(1024, 3)));
+        LOG_INFO(Config, "Operating System: {}", os.name());
+    }};
+    const auto hardware_logged = log_hardware.get_future();
+    std::thread{std::move(log_hardware)}.detach();
+    if (hardware_logged.wait_for(std::chrono::seconds(10)) == std::future_status::timeout) {
+        LOG_WARNING(Config, "Hardware query is not answering, starting without it");
     }
-    LOG_INFO(Config, "Total RAM: {} GB", std::round(ram.total_Bytes() / pow(1024, 3)));
-    LOG_INFO(Config, "Operating System: {}", os.name());
 
     if (param_sfo_exists) {
         LOG_INFO(Loader, "Game id: {} Title: {}", id, title);
