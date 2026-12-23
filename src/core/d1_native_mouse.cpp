@@ -399,6 +399,11 @@ bool MoveCursorAbsolute(D1DetourRegisters* regs) {
             return true;
         }
     }
+    static bool logged_space = false;
+    if (!logged_space) {
+        logged_space = true;
+        LOG_INFO(Input, "D1 mouse: cursor space {} x {}", space_w, space_h);
+    }
     if (!GameHasFocus()) {
         return true;
     }
