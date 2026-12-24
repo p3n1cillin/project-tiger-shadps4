@@ -10,6 +10,8 @@
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 
+#include <chrono>
+
 namespace Serialization {
 /* You should increment versions below once corresponding serialization scheme is changed. */
 static constexpr u32 ShaderBinaryVersion = 13u;
@@ -340,6 +342,14 @@ void PipelineCache::WarmUp() {
     u32 num_pipelines{};
     u32 num_total_pipelines{};
 
+    // D1 FORK-LOCAL: on a cold disk cache, opening the files one by one takes minutes
+    const auto start = std::chrono::steady_clock::now();
+    size_t num_files{};
+    auto files = Storage::DataBase::Instance().ListFiles(num_files);
+    LOG_INFO(Render, "Preloading the saved shaders: {} files", num_files);
+    Common::Log::FlushClass(Common::Log::Class::Render);
+    Storage::ReadAhead read_ahead{std::move(files)};
+
     Storage::DataBase::Instance().ForEachBlob(
         Storage::BlobType::PipelineKey, [&](std::vector<u8>&& data) {
             ++num_total_pipelines;
@@ -368,7 +378,12 @@ void PipelineCache::WarmUp() {
             }
         });
 
-    LOG_INFO(Render, "Preloaded {} pipelines", num_pipelines);
+    const size_t num_read = read_ahead.Stop();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start);
+    LOG_INFO(Render, "Preloaded {} pipelines in {} ms ({} files read ahead by {} threads)",
+             num_pipelines, elapsed.count(), num_read, read_ahead.NumThreads());
+    Common::Log::FlushClass(Common::Log::Class::Render);
     if (num_total_pipelines > num_pipelines) {
         LOG_WARNING(Render, "{} stale pipelines were found. Consider re-generating the cache",
                     num_total_pipelines - num_pipelines);

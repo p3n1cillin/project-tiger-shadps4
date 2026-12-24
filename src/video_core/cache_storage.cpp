@@ -228,6 +228,25 @@ void DataBase::Load(BlobType type, const std::string& name, std::vector<u32>& da
     return LoadVector(type, path, data);
 }
 
+std::vector<std::filesystem::path> DataBase::ListFiles(size_t& num_files) {
+    std::vector<std::filesystem::path> files;
+    if (EmulatorSettings.IsPipelineCacheArchived()) {
+        num_files = mz_zip_reader_get_num_files(&zip_ar);
+        return files;
+    }
+
+    std::error_code ec;
+    num_files = 0;
+    for (std::filesystem::directory_iterator it{cache_path, ec}, end; it != end; it.increment(ec)) {
+        ++num_files;
+        const auto ext = it->path().extension();
+        if (ext == ".key" || ext == ".meta" || ext == ".spv") {
+            files.push_back(it->path());
+        }
+    }
+    return files;
+}
+
 void DataBase::ForEachBlob(BlobType type, const std::function<void(std::vector<u8>&& data)>& func) {
     const auto& ext = GetBlobFileExtension(type);
     if (EmulatorSettings.IsPipelineCacheArchived()) {
