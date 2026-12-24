@@ -109,15 +109,19 @@
 #include <tuple>
 
 #include <fmt/format.h>
+#include "common/arch.h"
 #include "common/d1_serials.h"
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "core/cpu_patches.h"
+#include "core/d1_memory.h"
 #include "core/d1_stability.h"
 #include "core/signals.h"
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/ucontext.h>
 #endif
 
 namespace Core::D1Stability {
@@ -305,7 +309,6 @@ void PS4_SYSV_ABI OnGroundCast(D1DetourRegisters* regs, u64) {
     regs->rflags &= ~ZeroFlag;
 }
 
-#ifdef _WIN32
 bool Readable(u64 address, size_t bytes);
 
 void CountStaleNodeCheck() {
@@ -362,7 +365,6 @@ void PS4_SYSV_ABI OnHandleUnhook(D1DetourRegisters* regs, u64) {
     regs->rax = reinterpret_cast<u64>(&g_unhook_sink) - regs->r10 * 8 - HandleUnhookIdOffset;
     regs->r8 = (regs->r10 + 1) & 0xFFFFFFFF;
 }
-#endif
 
 void PS4_SYSV_ABI OnHitch(D1DetourRegisters* regs, u64) {
     static u64 last_entry = 0;
@@ -402,14 +404,17 @@ constexpr u64 WalkKnownFault = 0x5D3C0;
 constexpr std::array<u8, 4> WalkKnownFaultCode = {0x48, 0x8B, 0x40, 0x08}; // mov rax,[rax+8]
 alignas(16) const u64 g_end_of_chain[2] = {0, 0};
 
-#ifdef _WIN32
 bool Readable(u64 address, size_t bytes) {
+#ifdef _WIN32
     MEMORY_BASIC_INFORMATION mbi{};
     if (VirtualQuery(reinterpret_cast<const void*>(address), &mbi, sizeof mbi) != sizeof mbi ||
         mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) {
         return false;
     }
     return address + bytes <= reinterpret_cast<u64>(mbi.BaseAddress) + mbi.RegionSize;
+#else
+    return !D1Memory::Faults(address, bytes);
+#endif
 }
 
 std::string DescribeChain(u64 rbp) {
@@ -435,11 +440,37 @@ std::string DescribeChain(u64 rbp) {
     return out;
 }
 
-bool StackWalkGuard(void* context, void* /*fault_address*/) {
-    // The dispatcher passes the EXCEPTION_POINTERS (as Common::GetRip reads it).
+// The faulting thread's registers the guard reads and writes. The dispatcher passes what
+// Common::GetRip reads: EXCEPTION_POINTERS on Windows, a ucontext_t elsewhere.
+struct FaultRegs {
+    u64 rip, rbp;
+    u64* rax;
+};
+
+bool GetFaultRegs(void* context, FaultRegs& out) {
+#ifdef _WIN32
     auto* ctx = static_cast<EXCEPTION_POINTERS*>(context)->ContextRecord;
+    out = {ctx->Rip, ctx->Rbp, reinterpret_cast<u64*>(&ctx->Rax)};
+#elif defined(__APPLE__) && defined(ARCH_X86_64)
+    auto& ss = static_cast<ucontext_t*>(context)->uc_mcontext->__ss;
+    out = {ss.__rip, ss.__rbp, reinterpret_cast<u64*>(&ss.__rax)};
+#elif defined(__linux__) && defined(ARCH_X86_64)
+    auto* gregs = static_cast<ucontext_t*>(context)->uc_mcontext.gregs;
+    out = {static_cast<u64>(gregs[REG_RIP]), static_cast<u64>(gregs[REG_RBP]),
+           reinterpret_cast<u64*>(&gregs[REG_RAX])};
+#else
+    return false;
+#endif
+    return true;
+}
+
+bool StackWalkGuard(void* context, void* /*fault_address*/) {
+    FaultRegs regs;
+    if (!GetFaultRegs(context, regs)) {
+        return false;
+    }
     const u64 base = MemoryPatcher::g_eboot_address;
-    const u64 rip = ctx->Rip;
+    const u64 rip = regs.rip;
     if (rip < base + WalkFirst || rip >= base + WalkEnd) {
         return false;
     }
@@ -447,7 +478,7 @@ bool StackWalkGuard(void* context, void* /*fault_address*/) {
     const auto* code = reinterpret_cast<const u8*>(rip);
     const bool link = code[0] == 0x48 && code[1] == 0x8B &&
                       (code[2] == 0x00 || (code[2] == 0x40 && code[3] == 0x08));
-    if (!link || Readable(ctx->Rax + (code[2] == 0x40 ? 8 : 0), 8)) {
+    if (!link || Readable(*regs.rax + (code[2] == 0x40 ? 8 : 0), 8)) {
         return false;
     }
     static std::atomic<int> logged{0};
@@ -455,12 +486,11 @@ bool StackWalkGuard(void* context, void* /*fault_address*/) {
         LOG_WARNING(Core,
                     "D1 stack walk guard: the call-stack capture read an unreadable link at "
                     "eboot+{:#x} (rax={:#x}); taken as the end of the stack. Chain from rbp:{}",
-                    rip - base, ctx->Rax, DescribeChain(ctx->Rbp));
+                    rip - base, *regs.rax, DescribeChain(regs.rbp));
     }
-    ctx->Rax = reinterpret_cast<u64>(g_end_of_chain);
+    *regs.rax = reinterpret_cast<u64>(g_end_of_chain);
     return true;
 }
-#endif
 
 // "Banned from patrols" in the Director (14 Nov). Access rules test unlock flags through 0x28CFB0
 // (obj, index: [plane + 4 + index] == 2) and 0x28CFE0 (plane, index: [plane + index] == 2); the
@@ -571,7 +601,6 @@ void InstallFlagProbe() {
 } // namespace
 
 void InstallStackWalkGuard() {
-#ifdef _WIN32
     const char* v = std::getenv("D1_STACKWALK_GUARD");
     if ((v != nullptr && std::strcmp(v, "0") == 0) || !Core::IsSupportedD1Build()) {
         return;
@@ -583,7 +612,6 @@ void InstallStackWalkGuard() {
     }
     Signals::Instance()->RegisterAccessViolationHandler(StackWalkGuard, 2);
     LOG_INFO(Core, "D1 stack walk guard: installed");
-#endif
 }
 
 void Install() {
@@ -628,7 +656,6 @@ void Install() {
                            "eboot+0x4cd7fa");
         }
     }
-#ifdef _WIN32
     const char* ng = std::getenv("D1_STALE_NODE_GUARD");
     if (ng == nullptr || std::strcmp(ng, "0") != 0) {
         const auto* base = reinterpret_cast<const u8*>(MemoryPatcher::g_eboot_address);
@@ -658,7 +685,6 @@ void Install() {
                            "the unhook loop");
         }
     }
-#endif
     const char* hg = std::getenv("D1_HANDLE_SLOT_NULL_GUARD");
     if (hg == nullptr || std::strcmp(hg, "0") != 0) {
         const auto* loop_next = reinterpret_cast<const u8*>(
