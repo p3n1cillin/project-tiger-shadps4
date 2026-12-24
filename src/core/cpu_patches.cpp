@@ -3370,7 +3370,9 @@ bool InstallD1Detour(u64 site_vaddr, std::span<const u8> span, D1DetourCallback 
     u8* site = nullptr;
     std::vector<DecodedCodeInstruction> instructions;
     uintptr_t at = 0;
-    if (!DecodeDetourSpan(site_vaddr, span, module, site, instructions, at)) {
+    uintptr_t final_jmp_target = 0; // a tail call: the span ends in a jmp, taken after the callback
+    if (!DecodeDetourSpan(site_vaddr, span, module, site, instructions, at, !callback_after,
+                          &final_jmp_target)) {
         return false;
     }
     const size_t size = at - reinterpret_cast<uintptr_t>(site);
@@ -3395,7 +3397,7 @@ bool InstallD1Detour(u64 site_vaddr, std::span<const u8> span, D1DetourCallback 
         if (!callback_after && !relocate()) {
             return false;
         }
-        g.jmp(reinterpret_cast<void*>(at));
+        g.jmp(reinterpret_cast<void*>(final_jmp_target != 0 ? final_jmp_target : at));
     } catch (const Xbyak::Error& error) {
         g.setSize(start);
         LOG_ERROR(Core, "D1 detour {:#x}: trampoline: {}", site_vaddr, error.what());

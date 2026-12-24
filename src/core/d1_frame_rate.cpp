@@ -28,12 +28,14 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <thread>
 
 #include "common/d1_serials.h"
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "core/cpu_patches.h"
+#include "core/d1_clock.h"
 #include "core/d1_frame_rate.h"
 #include "core/d1_frame_time.h"
 #include "core/d1_jump_timing.h"
@@ -171,15 +173,27 @@ bool FollowOuterCadence() {
     return on;
 }
 
-void Apply(uintptr_t table, uintptr_t clock, u32 rate) {
+D1Clock g_clock;          // the clock across rate changes (d1_clock.h)
+std::mutex g_clock_mutex; // serializes g_clock's writers
+
+// The only writer of the clock's ticks a second and tick length: g_clock sees every change.
+void SetClockRate(uintptr_t clock, u32 rate) {
+    std::scoped_lock lock{g_clock_mutex};
+    d1clock_write_begin(&g_clock);
+    d1clock_change(&g_clock, Read<s32>(clock + 0x0C), Read<u32>(clock + 0x04), rate);
     Write<u32>(clock + 0x04, rate);
+    Write<float>(clock + 0x08, 1.0f / static_cast<float>(rate));
+    d1clock_write_end(&g_clock);
+}
+
+void Apply(uintptr_t table, uintptr_t clock, u32 rate) {
+    SetClockRate(clock, rate);
     Write<u64>(table + 0x08, static_cast<u64>(1001000.0 / rate + 0.5));
     if (FollowOuterCadence()) {
         Write<u64>(table + 0x28, static_cast<u64>(1001000.0 / rate + 0.5));
     }
     Write<u64>(table + 0x38, rate);
     Write<u64>(table + 0x40, static_cast<u64>(1000000.0 / rate + 0.5));
-    Write<float>(clock + 0x08, 1.0f / static_cast<float>(rate));
     g_applied.store(rate, std::memory_order_relaxed);
 }
 
@@ -500,8 +514,7 @@ void HoldFollow() {
     const auto restart = [&](Clock::time_point now) { ring.fill({now, Read<u32>(clock + 0x0C)}); };
     const auto set_clock = [&](u32 n) {
         clock_rate = n;
-        Write<u32>(clock + 0x04, n);
-        Write<float>(clock + 0x08, 1.0f / static_cast<float>(n));
+        SetClockRate(clock, n);
     };
     restart(Clock::now());
     double ran_s = 0.0, behind_s = 0.0;
@@ -895,6 +908,123 @@ void InstallRateRules() {
     }
 }
 
+// Engine clock continuity across live rate changes (#1744): the game's elapsed time is ticks x the
+// current tick length, so a new rate moves time of day and running timers. d1_clock.h keeps what
+// each stretch of ticks lasted; these hooks give the game that. On by default,
+// D1_CLOCK_CONTINUITY=0 off.
+constexpr u64 ClockReset = 0x591632; // vmovss [rbx+8], xmm0: the clock is set up
+constexpr std::array<u8, 5> ClockResetSpan = {0xC5, 0xFA, 0x11, 0x43, 0x08};
+constexpr u64 ClockSetTick = 0x591707; // mov rax,[rax]; mov [rax+0xc],edi
+constexpr std::array<u8, 6> ClockSetTickSpan = {0x48, 0x8B, 0x00, 0x89, 0x78, 0x0C};
+constexpr u64 ClockSeconds = 0x5916CD; // the vmulss of game_time_seconds()
+constexpr std::array<u8, 5> ClockSecondsSpan = {0xC5, 0xFA, 0x59, 0x40, 0x08};
+constexpr u64 WorldElapsed = 0x2A2F6F; // vroundss: xmm0 = an activity's elapsed periods
+constexpr std::array<u8, 6> WorldElapsedSpan = {0xC4, 0xE3, 0x79, 0x0A, 0xC0, 0x01};
+
+// The game's clock as its own helpers reach it: no validity probe, they run hundreds of times a
+// frame.
+uintptr_t EngineClock() {
+    return static_cast<uintptr_t>(Read<u64>(MemoryPatcher::g_eboot_address + ClockPtr));
+}
+
+float TicksNow(float ticks) {
+    const uintptr_t clock = EngineClock();
+    return clock != 0 ? d1clock_ticks(&g_clock, reinterpret_cast<const void*>(clock), ticks)
+                      : ticks;
+}
+
+void PS4_SYSV_ABI RestartClock(D1DetourRegisters*, u64) {
+    std::scoped_lock lock{g_clock_mutex};
+    d1clock_write_begin(&g_clock);
+    d1clock_restart(&g_clock);
+    d1clock_write_end(&g_clock);
+}
+
+void PS4_SYSV_ABI GameSeconds(D1DetourRegisters* regs, u64) {
+    *SavedXmm(regs, 0) = d1clock_now(&g_clock, reinterpret_cast<const void*>(regs->rax));
+}
+
+void PS4_SYSV_ABI WorldPeriods(D1DetourRegisters* regs, u64) {
+    const float period_ms = Read<float>(regs->rbx + 0x18);
+    const auto anchor = static_cast<s32>(regs->r15);
+    double seconds;
+    if (period_ms > 0.0f &&
+        d1clock_span(&g_clock, anchor, static_cast<s32>(anchor + static_cast<s32>(regs->r14)),
+                     &seconds)) {
+        *SavedXmm(regs, 0) = static_cast<float>(seconds * 1000.0 / period_ms);
+    }
+}
+
+// A site of d1_clock.h: xmm0 holds the ticks the game is about to turn into seconds.
+void PS4_SYSV_ABI TicksSince(D1DetourRegisters* regs, u64) {
+    float* ticks = SavedXmm(regs, 0);
+    *ticks = TicksNow(*ticks);
+}
+
+void PS4_SYSV_ABI RoundTicksSince(D1DetourRegisters* regs, u64) {
+    const auto ticks = static_cast<float>(static_cast<s32>(regs->rdi));
+    regs->rdi = static_cast<u32>(std::lround(TicksNow(ticks)));
+}
+
+// The target of the call or jmp rel32 at an eboot address, or 0.
+u64 BranchTarget(u64 vaddr) {
+    const uintptr_t at = MemoryPatcher::g_eboot_address + vaddr;
+    const u8 opcode = Read<u8>(at);
+    return opcode == 0xE8 || opcode == 0xE9 ? vaddr + 5 + Read<s32>(at + 1) : 0;
+}
+
+bool DetourBranch(u64 vaddr, D1DetourCallback callback) {
+    std::array<u8, 5> span;
+    std::memcpy(span.data(), reinterpret_cast<const void*>(MemoryPatcher::g_eboot_address + vaddr),
+                span.size());
+    return InstallD1Detour(vaddr, span, callback);
+}
+
+void InstallClockContinuity() {
+    if (const char* s = std::getenv("D1_CLOCK_CONTINUITY");
+        !Core::IsSupportedD1Build() || (s != nullptr && std::strcmp(s, "0") == 0)) {
+        return;
+    }
+    const auto same = [](u64 vaddr, const u8* code, size_t size) {
+        return std::memcmp(reinterpret_cast<const void*>(MemoryPatcher::g_eboot_address + vaddr),
+                           code, size) == 0;
+    };
+    bool ok = same(ClockReset, ClockResetSpan.data(), ClockResetSpan.size()) &&
+              same(ClockSetTick, ClockSetTickSpan.data(), ClockSetTickSpan.size()) &&
+              same(ClockSeconds, ClockSecondsSpan.data(), ClockSecondsSpan.size()) &&
+              same(WorldElapsed, WorldElapsedSpan.data(), WorldElapsedSpan.size()) &&
+              BranchTarget(D1_CLOCK_MUL_THUNK) == D1_CLOCK_MUL &&
+              BranchTarget(D1_CLOCK_ROUND_SITE) == D1_CLOCK_ROUND;
+    for (const u32 site : k_d1clock_since) {
+        const u64 to = ok ? BranchTarget(site) : 0;
+        ok = to == D1_CLOCK_MUL || to == D1_CLOCK_MUL_THUNK;
+    }
+    for (const auto& site : k_d1clock_inline) {
+        ok = ok && same(site.va, site.code, site.len);
+    }
+    if (!ok) {
+        LOG_ERROR(Lib_VideoOut, "D1 clock continuity: unexpected code; not installed");
+        return;
+    }
+    ok = InstallD1Detour(ClockReset, ClockResetSpan, RestartClock) &&
+         InstallD1Detour(ClockSetTick, ClockSetTickSpan, RestartClock) &&
+         InstallD1Detour(ClockSeconds, ClockSecondsSpan, GameSeconds, true) &&
+         InstallD1Detour(WorldElapsed, WorldElapsedSpan, WorldPeriods) &&
+         DetourBranch(D1_CLOCK_ROUND_SITE, RoundTicksSince);
+    for (const u32 site : k_d1clock_since) {
+        ok = ok && DetourBranch(site, TicksSince);
+    }
+    for (const auto& site : k_d1clock_inline) {
+        ok = ok && InstallD1Detour(site.va, {site.code, site.len}, TicksSince);
+    }
+    if (ok) {
+        LOG_INFO(Lib_VideoOut, "D1 clock continuity: elapsed time stays put across rate changes "
+                               "(D1_CLOCK_CONTINUITY=0 to leave it)");
+    } else {
+        LOG_ERROR(Lib_VideoOut, "D1 clock continuity: a detour was refused (partly installed)");
+    }
+}
+
 } // namespace
 
 void Install() {
@@ -920,6 +1050,7 @@ void Install() {
         }
     }
     if (g_setting.load() >= 0) {
+        InstallClockContinuity(); // before the guest runs and before a guard changes the rate
         // D1 (Platinum Banner): the quicker guard for a fixed setting (see HoldFast).
         const char* fast = std::getenv("D1_FPS_FAST_GUARD");
         if (fast != nullptr && fast[0] == '2' && g_setting.load() > 0) {
