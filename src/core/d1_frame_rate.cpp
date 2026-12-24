@@ -43,6 +43,7 @@
 #include "core/d1_native_video.h"
 #include "core/d1_playtrace.h"
 #include "core/d1_qol.h"
+#include "core/d1_throw_timing.h"
 #include "core/d1_video.h"
 #include "core/d1_weapon_timing.h"
 #include "core/memory/kernel.h"
@@ -724,6 +725,71 @@ void PS4_SYSV_ABI ScaleWeaponInterval(D1DetourRegisters* regs, u64) {
     *interval = WeaponInterval(*interval, rate, shots);
 }
 
+// D1: a grenade throw (0x37D250..0x380DE8, action_impl_grenade). RAX holds a time in ticks that is
+// about to be stored in a byte.
+struct ThrowSite {
+    u64 vaddr;
+    std::array<u8, 10> code;
+    u8 code_len;
+};
+constexpr std::array<ThrowSite, 11> ThrowSites = {{
+    // mov [r12+0x1E7], al: the start's length
+    {0x37DA1E, {0x41, 0x88, 0x84, 0x24, 0xE7, 0x01, 0x00, 0x00}, 8},
+    // the whole throw, from the animation, and the moments in it
+    {0x37E2C4, {0x41, 0x88, 0x84, 0x24, 0xE9, 0x01, 0x00, 0x00}, 8},
+    {0x37E2DC, {0x41, 0x88, 0x84, 0x24, 0xEB, 0x01, 0x00, 0x00}, 8},
+    {0x37E2F4, {0x41, 0x88, 0x84, 0x24, 0xE8, 0x01, 0x00, 0x00}, 8},
+    {0x37E317, {0x41, 0x88, 0x84, 0x24, 0xEA, 0x01, 0x00, 0x00}, 8},
+    {0x37E339, {0x41, 0x88, 0x84, 0x24, 0xEC, 0x01, 0x00, 0x00}, 8},
+    // the start's length by kind; 2 s for the whole throw where the animation says nothing
+    {0x37E4D5, {0x41, 0x88, 0x84, 0x24, 0xE7, 0x01, 0x00, 0x00}, 8},
+    {0x37E4E5, {0x41, 0x88, 0x84, 0x24, 0xE8, 0x01, 0x00, 0x00}, 8},
+    {0x37E506, {0x41, 0x88, 0x84, 0x24, 0xE9, 0x01, 0x00, 0x00}, 8},
+    // add eax, r14d; mov [r15+0x1ED], al
+    {0x380493, {0x44, 0x01, 0xF0, 0x41, 0x88, 0x87, 0xED, 0x01, 0x00, 0x00}, 10},
+    // xor ecx, ecx; test eax, eax; cmovns ecx, eax
+    {0x38055E, {0x31, 0xC9, 0x85, 0xC0, 0x0F, 0x49, 0xC8}, 7},
+}};
+// movzx ecx, byte [r12+0x1E6]: the ticks of this update are about to be added to the throw's count
+constexpr u64 ThrowCount = 0x3806D0;
+constexpr std::array<u8, 9> ThrowCountSpan = {0x41, 0x0F, 0xB6, 0x8C, 0x24, 0xE6, 0x01, 0x00, 0x00};
+
+void PS4_SYSV_ABI ScaleThrowTime(D1DetourRegisters* regs, u64) {
+    if (const uintptr_t clock = ClockBlock(); clock != 0) {
+        regs->rax =
+            static_cast<u32>(TicksToSteps(static_cast<s32>(regs->rax), Read<u32>(clock + 0x04)));
+    }
+}
+
+void PS4_SYSV_ABI CountThrowSteps(D1DetourRegisters* regs, u64) {
+    if (const uintptr_t clock = ClockBlock(); clock != 0) {
+        regs->rax = StepsPassed(Read<u32>(clock + 0x0C), static_cast<u32>(regs->rax),
+                                Read<u32>(clock + 0x04));
+    }
+}
+
+// Every site is checked first: a time in steps against a count in ticks would throw too early or
+// never.
+bool InstallThrowRule() {
+    const auto is = [](u64 vaddr, const u8* code, size_t size) {
+        return std::memcmp(reinterpret_cast<const void*>(MemoryPatcher::g_eboot_address + vaddr),
+                           code, size) == 0;
+    };
+    if (!is(ThrowCount, ThrowCountSpan.data(), ThrowCountSpan.size())) {
+        return false;
+    }
+    for (const auto& site : ThrowSites) {
+        if (!is(site.vaddr, site.code.data(), site.code_len)) {
+            return false;
+        }
+    }
+    bool ok = InstallD1Detour(ThrowCount, ThrowCountSpan, CountThrowSteps);
+    for (const auto& site : ThrowSites) {
+        ok = ok && InstallD1Detour(site.vaddr, {site.code.data(), site.code_len}, ScaleThrowTime);
+    }
+    return ok;
+}
+
 void WriteTickImmediates(u32 n) {
     for (const auto& imm : TickImmediates) {
         const s32 ticks = std::max<s32>(1, Ticks(imm.ticks_at_30, 30.0f / static_cast<float>(n)));
@@ -893,6 +959,12 @@ void InstallRateRules() {
         LOG_INFO(Lib_VideoOut, "D1 rate rules: weapon interval rounding follows burst boundaries");
     } else {
         LOG_ERROR(Lib_VideoOut, "D1 rate rules: weapon interval detour was refused");
+    }
+    if (InstallThrowRule()) {
+        LOG_INFO(Lib_VideoOut, "D1 rate rules: a grenade throw's times fit at any rate");
+    } else {
+        LOG_ERROR(Lib_VideoOut,
+                  "D1 rate rules: the grenade throw rule was refused or is only partly in");
     }
     const bool ok = InstallD1Detour(JumpTimeTakeoff, JumpTimeSpan, ScaleJumpTime) &&
                     InstallD1Detour(JumpTimeHeld, JumpTimeSpan, ScaleJumpTime) &&

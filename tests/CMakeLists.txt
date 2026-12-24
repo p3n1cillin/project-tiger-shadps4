@@ -193,6 +193,19 @@ foreach(t ${TEST_TARGETS})
     target_compile_definitions(${t} PRIVATE BOOST_ASIO_STANDALONE)
 endforeach()
 
+# The small tests of the D1 patches: a main() with assert(), no test framework.
+foreach(t audio_sync audio_tap draw_perf jump_timing mouse_look notice pc_layout tag_override tester
+          throw_timing video_config weapon_timing)
+    add_executable(shadps4_d1_${t}_test test_d1_${t}.cpp)
+    target_include_directories(shadps4_d1_${t}_test PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR})
+    target_compile_features(shadps4_d1_${t}_test PRIVATE cxx_std_23)
+    # assert() must count in release builds too
+    target_compile_options(shadps4_d1_${t}_test PRIVATE $<IF:$<BOOL:${MSVC}>,/UNDEBUG,-UNDEBUG>)
+    target_link_libraries(shadps4_d1_${t}_test PRIVATE
+        fmt::fmt nlohmann_json::nlohmann_json SDL3::SDL3 tsl::robin_map xxHash::xxhash)
+    add_test(NAME D1.${t} COMMAND shadps4_d1_${t}_test)
+endforeach()
+
 target_link_libraries(shadps4_settings_test PRIVATE
     GTest::gtest_main
     fmt::fmt
