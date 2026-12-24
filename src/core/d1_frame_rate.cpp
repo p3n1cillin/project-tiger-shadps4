@@ -37,6 +37,7 @@
 #include "core/d1_frame_rate.h"
 #include "core/d1_frame_time.h"
 #include "core/d1_jump_timing.h"
+#include "core/d1_memory.h"
 #include "core/d1_native_video.h"
 #include "core/d1_playtrace.h"
 #include "core/d1_qol.h"
@@ -110,7 +111,9 @@ bool Mapped(uintptr_t addr, u64 size) {
         at = next;
     }
 #else
-    // Other hosts: the range check only.
+    if (D1Memory::Faults(addr, size)) {
+        return false;
+    }
 #endif
     return true;
 }
@@ -768,6 +771,9 @@ void PS4_SYSV_ABI WidenView(D1DetourRegisters* regs, u64) {
 }
 
 void InstallWideViews() {
+    if (!Core::IsSupportedD1Build()) {
+        return;
+    }
     if (Read<u16>(MemoryPatcher::g_eboot_address + RenderWidth) <= 2048 &&
         Read<u16>(MemoryPatcher::g_eboot_address + RenderHeight) <= 2048) {
         return; // only with a render-size patch larger than 2048
@@ -818,10 +824,56 @@ void InstallClothFix() {
     }
 }
 
+// The loading spinner (0x7E2CB0) takes a 30 Hz frame counter in xmm0 from two callers: the boot
+// heartbeat (every 28 ms) and the main loop's overlay (every frame, so 2x at 60 and 4x at 120).
+// It gets 30 a second of wall time instead. Both run with or without D1_INTERP.
+constexpr u64 SpinnerDraw = 0x7E2CB0;
+constexpr std::array<u8, 6> SpinnerSpan = {0x55, 0x48, 0x89, 0xE5, 0x41, 0x57};
+
+void PS4_SYSV_ABI SpinnerPhase(D1DetourRegisters* regs, u64) {
+    static std::mutex mutex;
+    static std::chrono::steady_clock::time_point start{}, last{};
+    const auto now = std::chrono::steady_clock::now();
+    std::scoped_lock lock{mutex};
+    if (now - last > std::chrono::seconds(1)) {
+        start = now; // a new spinner
+    }
+    last = now;
+    SavedXmm(regs, 0)[0] =
+        static_cast<float>(std::chrono::duration<double>(now - start).count() * 30.0);
+}
+
+// The gamepad menu cursor's smoothing (0xA7E166) keeps the frame's dt at [rbp-0xA0] (capped at
+// 0.034 s) and a per-30Hz-frame weight k at [rbp-0xC4], then applies it once per rendered frame.
+// k is converted so the decay a second matches the stock 30 Hz.
+constexpr u64 CursorDrag = 0xA7E166;
+constexpr std::array<u8, 5> CursorDragSpan = {0xC5, 0xF9, 0x70, 0xE1, 0x01};
+
+void PS4_SYSV_ABI CursorWeight(D1DetourRegisters* regs, u64) {
+    const float dt = Read<float>(regs->rbp - 0xA0);
+    const float k = Read<float>(regs->rbp - 0xC4);
+    if (k > 0.0f && k < 1.0f && dt > 0.0f) {
+        Write<float>(regs->rbp - 0xC4, 1.0f - std::pow(1.0f - k, std::min(dt, 0.034f) * 30.0f));
+    }
+}
+
 void InstallRateRules() {
+    if (!Core::IsSupportedD1Build()) {
+        return; // some of these sites start with bytes any title could have
+    }
     InstallClothFix();
     if (const char* s = std::getenv("D1_RATE_RULES"); s != nullptr && std::strcmp(s, "0") == 0) {
         return;
+    }
+    if (InstallD1Detour(SpinnerDraw, SpinnerSpan, SpinnerPhase)) {
+        LOG_INFO(Lib_VideoOut, "D1 rate rules: the loading spinner runs at 30 Hz wall time");
+    } else {
+        LOG_ERROR(Lib_VideoOut, "D1 rate rules: the loading spinner detour was refused");
+    }
+    if (InstallD1Detour(CursorDrag, CursorDragSpan, CursorWeight)) {
+        LOG_INFO(Lib_VideoOut, "D1 rate rules: menu cursor smoothing follows real time");
+    } else {
+        LOG_ERROR(Lib_VideoOut, "D1 rate rules: the menu cursor detour was refused");
     }
     std::thread(FollowTickImmediates).detach();
     if (InstallD1Detour(WeaponGate, WeaponGateSpan, ScaleWeaponInterval)) {

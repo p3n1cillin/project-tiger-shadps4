@@ -72,6 +72,7 @@
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 
+#include "common/d1_serials.h"
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "core/cpu_patches.h"
@@ -941,9 +942,7 @@ void OnHostEvent([[maybe_unused]] const SDL_Event& event) {
 }
 
 void AddReplayMotion(float dx, float dy) {
-#ifdef _WIN32
     g_motion.Add(dx, dy);
-#endif
 }
 
 namespace {
@@ -981,6 +980,9 @@ void Install() {
     }
     const bool pc_layout = Input::D1PcLayout::Enabled();
     g_menu_esc = pc_layout;
+    if (!Core::IsSupportedD1Build()) {
+        return; // the hooks below are pinned to 56578
+    }
     if (EnvOn("D1_KBM")) {
         LoadKeyMap();
         if (InstallD1Detour(KbmSite, KbmSpan, InjectKeys)) {
