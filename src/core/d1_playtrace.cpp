@@ -24,6 +24,8 @@
 #include <thread>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <dlfcn.h>
 #endif
 
 #include <fmt/format.h>
@@ -664,6 +666,13 @@ void NoteCrash(std::uint32_t code, const void* address) noexcept {
             const char* slash = std::strrchr(name, '\\');
             where = fmt::format("{}+{:#x}", slash ? slash + 1 : name,
                                 at - reinterpret_cast<std::uintptr_t>(module));
+        } else
+#else
+        Dl_info module{};
+        if (address != nullptr && dladdr(address, &module) != 0 && module.dli_fname != nullptr) {
+            const char* slash = std::strrchr(module.dli_fname, '/');
+            where = fmt::format("{}+{:#x}", slash ? slash + 1 : module.dli_fname,
+                                at - reinterpret_cast<std::uintptr_t>(module.dli_fbase));
         } else
 #endif
             if (eboot != 0 && at >= eboot && at - eboot < 0x8000000) {

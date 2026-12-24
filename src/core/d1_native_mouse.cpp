@@ -941,9 +941,7 @@ void OnHostEvent([[maybe_unused]] const SDL_Event& event) {
 }
 
 void AddReplayMotion(float dx, float dy) {
-#ifdef _WIN32
     g_motion.Add(dx, dy);
-#endif
 }
 
 namespace {

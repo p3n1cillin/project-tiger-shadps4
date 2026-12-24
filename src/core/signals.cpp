@@ -719,6 +719,7 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
             if (thread && thread->DispatchSignal(NativeToOrbisSignal(sig), info_p, context_p)) {
                 return;
             }
+            D1PlayTrace::NoteCrash(static_cast<std::uint32_t>(sig), code_address); // D1
             UNREACHABLE_MSG("Unhandled access violation at code address {}: {} address {}",
                             fmt::ptr(code_address),
                             is_write  ? "Write to"
@@ -740,6 +741,7 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
             return;
         }
 
+        D1PlayTrace::NoteCrash(static_cast<std::uint32_t>(sig), code_address); // D1
         UNREACHABLE_MSG("Unhandled signal {} at code address {}", sig, fmt::ptr(code_address));
     }
     case SIGSLEEP: {
@@ -763,6 +765,7 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
         }
         break;
     default:
+        D1PlayTrace::NoteCrash(static_cast<std::uint32_t>(sig), code_address); // D1
         UNREACHABLE_MSG("Unhandled signal {} at code address {}", sig, fmt::ptr(code_address));
     }
 }
