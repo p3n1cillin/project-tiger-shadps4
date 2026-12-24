@@ -20,6 +20,9 @@
 #include <tsl/robin_map.h>
 #include <xxhash.h>
 
+// The recorder's trace points; d1_trace.cpp needs the rest of the emulator.
+void D1Trace::detail::Record(const char*, std::uint64_t, char) {}
+
 using namespace Vulkan::D1DrawPerf;
 
 static void TestLastValue() {
