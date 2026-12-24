@@ -1123,6 +1123,7 @@ if (ARCHITECTURE STREQUAL "x86_64")
              src/core/d1_frame_rate.cpp
              src/core/d1_frame_time.cpp
              src/core/d1_frame_time.h
+             src/core/d1_clock.h
              src/core/d1_frame_rate.h
             src/core/d1_qol.cpp
             src/core/d1_qol.h
