@@ -613,6 +613,25 @@ TEST(D1ContainedMovedPorts, EmulatorClientUrlsUseTheMovedPort) {
     }
 }
 
+TEST(D1ContainedMovedPorts, TheEmulatorsOwnClientsFollowOnTheRelayAndOn127001) {
+    const Config c = Moved("31313=21413,31315=21415");
+    for (const char* host :
+         {"signon.example.net", "127.0.0.1", "localhost", "127.77.0.2", "10.77.0.2"}) {
+        EXPECT_EQ(EmulatorPort(c, host, 31313), 21413) << host;
+        EXPECT_EQ(EmulatorPort(c, host, 31314), 31314) << host;
+    }
+    for (const char* host : {"www.example.com", "127.0.0.2", "::1", "192.0.2.1"}) {
+        EXPECT_EQ(EmulatorPort(c, host, 31313), 31313) << host;
+    }
+    EXPECT_EQ(EmulatorPort(Config{}, "127.0.0.1", 31313), 31313);
+    OverrideForTesting(&c);
+    EXPECT_EQ(ContainedBaseUrl("http://127.0.0.1:31315"), "http://127.0.0.1:21415");
+    EXPECT_EQ(ContainedBaseUrl("http://localhost:31315/x"), "http://localhost:21415/x");
+    EXPECT_EQ(ContainedHostHeader("http://127.0.0.1:31315"), "127.0.0.1:31315");
+    EXPECT_EQ(ContainedBaseUrl("http://www.example.com:31315"), "http://www.example.com:31315");
+    OverrideForTesting(nullptr);
+}
+
 TEST(D1ContainedDestination, LoopbackIsUnchanged) {
     sockaddr_in out{};
     ASSERT_TRUE(Translate(Contained(), V4(LoopbackAddress, 8788), &out));

@@ -126,10 +126,13 @@ void TranslateToGuest(const Config& config, sockaddr* addr, socklen_t len, bool 
 // Returns the address to connect to, or nullopt to fail as offline.
 std::optional<std::string> EmulatorConnectAddress(const Config& config, std::string_view host);
 std::optional<std::string> UrlHost(std::string_view url);
+// The port those clients connect to: the relay serves them on B and on 127.0.0.1, so a moved port
+// counts for a host that is either; anything else keeps its port.
+u16 EmulatorPort(const Config& config, std::string_view host, u16 port);
 
-// scheme://host[:port][path] for a host that goes to the relay gets the host port of its effective
-// port (explicit, else 80/443): a moved port, or port+N below 1024 with a low port offset;
-// anything else is returned as given. Build the client from this and pass the ORIGINAL URL to
+// scheme://host[:port][path] gets the host port of its effective port (explicit, else 80/443): a
+// moved port for B or 127.0.0.1, or port+N below 1024 for B with a low port offset; anything else
+// is returned as given. Build the client from this and pass the ORIGINAL URL to
 // ContainHttpClient.
 std::string ContainedBaseUrl(std::string_view base_url);
 // The original authority ("name" or "name:port") for the Host header, only when ContainedBaseUrl

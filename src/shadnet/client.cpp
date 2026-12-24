@@ -311,8 +311,10 @@ bool ShadNetClient::DoConnect() {
         connect_host = *address;
     }
 
-    if (::getaddrinfo(connect_host.c_str(), std::to_string(m_port).c_str(), &hints, &res_list) !=
-            0 ||
+    const u16 connect_port = // D1 FORK-LOCAL: D1_NET_MOVED_PORTS
+        Core::Net::D1Contained::EmulatorPort(Core::Net::D1Contained::Active(), m_host, m_port);
+    if (::getaddrinfo(connect_host.c_str(), std::to_string(connect_port).c_str(), &hints,
+                      &res_list) != 0 ||
         !res_list) {
         LOG_ERROR(ShadNet, "DNS resolution failed for '{}'", m_host);
         m_state = ShadNetState::FailureResolve;

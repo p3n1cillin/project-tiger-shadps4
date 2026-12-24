@@ -694,6 +694,18 @@ std::optional<std::string> EmulatorConnectAddress(const Config& config, std::str
     return std::nullopt;
 }
 
+u16 EmulatorPort(const Config& config, std::string_view host, u16 port) {
+    const auto address = EmulatorConnectAddress(config, host);
+    if (address == FormatIpv4(config.relay) || address == FormatIpv4(LoopbackAddress)) {
+        for (const auto& [from, to] : config.moved_ports) {
+            if (from == port) {
+                return to;
+            }
+        }
+    }
+    return port;
+}
+
 namespace {
 
 // The pieces of scheme://host[:port][path] that ContainedBaseUrl needs.
@@ -754,19 +766,22 @@ std::optional<UrlParts> SplitBaseUrl(std::string_view url) {
     return parts;
 }
 
-// Set when the URL names the relay and its port is another on the host.
+// The host port of a URL's port: guest sockets' rule for B, EmulatorPort for 127.0.0.1.
+u16 UrlHostPort(const Config& config, const UrlParts& parts) {
+    const u16 port = static_cast<u16>(parts.effective_port);
+    return EmulatorConnectAddress(config, parts.host_text) == FormatIpv4(config.relay)
+               ? RelayHostPort(config, port)
+               : EmulatorPort(config, parts.host_text, port);
+}
+
+// Set when the URL's port is another on the host.
 std::optional<UrlParts> MovedUrl(const Config& config, std::string_view base_url) {
     if (config.mode != Mode::Contained) {
         return std::nullopt;
     }
     const auto parts = SplitBaseUrl(base_url);
-    if (!parts ||
-        RelayHostPort(config, static_cast<u16>(parts->effective_port)) == parts->effective_port ||
-        UrlHost(base_url) != std::string(parts->host_text)) {
-        return std::nullopt;
-    }
-    const auto address = EmulatorConnectAddress(config, parts->host_text);
-    if (!address || *address != FormatIpv4(config.relay)) {
+    if (!parts || UrlHost(base_url) != std::string(parts->host_text) ||
+        UrlHostPort(config, *parts) == parts->effective_port) {
         return std::nullopt;
     }
     return parts;
@@ -782,8 +797,7 @@ std::string ContainedBaseUrl(std::string_view base_url) {
     }
     // D1 FORK-LOCAL: the emulator's own clients take the same port moves as guest sockets.
     return std::string(parts->scheme) + "://" + std::string(parts->host_text) + ':' +
-           std::to_string(RelayHostPort(config, static_cast<u16>(parts->effective_port))) +
-           std::string(parts->path);
+           std::to_string(UrlHostPort(config, *parts)) + std::string(parts->path);
 }
 
 std::optional<std::string> ContainedHostHeader(std::string_view base_url) {
