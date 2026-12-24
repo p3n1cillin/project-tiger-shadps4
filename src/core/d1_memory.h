@@ -26,9 +26,6 @@ bool Paste(u64 address, const void* value, size_t size);
 /// the question (a seccomp profile) answers false, so a guard never replaces a good pointer.
 bool Faults(u64 address, size_t size);
 
-/// Whether the byte at address can be written (it is written back unchanged).
-bool Writable(u64 address);
-
 } // namespace Core::D1Memory
 
 #endif

@@ -89,10 +89,11 @@ bool Accessible(u64 address, size_t size, bool write) {
     std::fclose(maps);
     return cursor >= end;
 #else
-    // macOS: ask for one byte of each page.
+    // macOS: ask for one byte of each page. A write to a read-only one fails in Write() without a
+    // fault.
     for (u64 at = address; at < address + size; at = (at & ~u64{0xFFF}) + 0x1000) {
         u8 byte;
-        if (write ? !Core::D1Memory::Writable(at) : !Core::D1Memory::Copy(at, &byte, 1)) {
+        if (!Core::D1Memory::Copy(at, &byte, 1)) {
             return false;
         }
     }

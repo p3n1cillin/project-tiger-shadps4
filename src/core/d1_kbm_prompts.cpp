@@ -34,11 +34,14 @@
 #include <windows.h>
 #endif
 
+#include "common/d1_serials.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
 #include "core/cpu_patches.h"
 #include "core/d1_kbm_prompts.h"
-#include "core/d1_memory.h"
+#ifndef _WIN32
+#include "core/memory/kernel.h"
+#endif
 
 namespace Core::D1KbmPrompts {
 
@@ -94,7 +97,10 @@ bool Writable(const void* p) {
     const DWORD protect = info.Protect & 0xff;
     return protect == PAGE_READWRITE || protect == PAGE_EXECUTE_READWRITE;
 #else
-    return Core::D1Memory::Writable(reinterpret_cast<u64>(p));
+    u32 protect = 0;
+    return Core::Memory::Instance()->QueryProtection(reinterpret_cast<VAddr>(p), nullptr, nullptr,
+                                                     &protect) == 0 &&
+           (protect & static_cast<u32>(Core::MemoryProt::CpuWrite)) != 0;
 #endif
 }
 
@@ -398,7 +404,7 @@ void LoadLabels() {
 
 void Install() {
     const bool debug = EnvOn("D1_KBM_PROMPTS_DEBUG");
-    if (!debug && !EnvOn("D1_KBM_PROMPTS")) {
+    if ((!debug && !EnvOn("D1_KBM_PROMPTS")) || !Core::IsSupportedD1Build()) {
         return;
     }
     g_debug = debug;

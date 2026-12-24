@@ -76,11 +76,6 @@ bool Faults(u64 address, size_t size) {
     return false;
 }
 
-bool Writable(u64 address) {
-    u8 byte;
-    return Copy(address, &byte, 1) && Paste(address, &byte, 1);
-}
-
 } // namespace Core::D1Memory
 
 #endif

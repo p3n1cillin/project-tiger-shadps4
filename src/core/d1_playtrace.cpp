@@ -25,7 +25,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
-#include <dlfcn.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 #include <fmt/format.h>
@@ -91,6 +92,32 @@ std::atomic<std::int64_t> g_max_flip_us{0};
 std::atomic<std::uint64_t> g_flip_intervals{0};
 std::mutex g_res_mutex;
 std::string g_res;
+
+#ifndef _WIN32
+int g_crash_fd = -1; // the trace again, for the crash line: a signal handler may only write()
+
+// Builds that line on the stack, where nothing may allocate.
+struct CrashLine {
+    char text[128];
+    size_t size = 0;
+    void Add(const char* s) {
+        while (*s != '\0' && size < sizeof(text)) {
+            text[size++] = *s++;
+        }
+    }
+    void Add(std::uint64_t value, unsigned base) {
+        char digits[24];
+        int n = 0;
+        do {
+            digits[n++] = "0123456789abcdef"[value % base];
+            value /= base;
+        } while (value != 0);
+        while (n != 0 && size < sizeof(text)) {
+            text[size++] = digits[--n];
+        }
+    }
+};
+#endif
 
 std::int64_t SteadyUs() {
     return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch())
@@ -328,7 +355,14 @@ void StartRecording(const char* path) {
         hz = std::clamp(std::atoi(h), 5, 60);
     }
     g_interval_ms = 1000 / hz;
+#ifdef _WIN32
     g_file.open(path, std::ios::binary | std::ios::trunc);
+#else
+    // Both append, so a flush after the crash line does not write over it.
+    std::ofstream{path, std::ios::trunc};
+    g_file.open(path, std::ios::binary | std::ios::app);
+    g_crash_fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+#endif
     if (!g_file) {
         LOG_ERROR(Lib_Pad, "D1 playtrace: cannot open '{}' for writing", path);
         return;
@@ -644,6 +678,28 @@ void NoteResolution(int width, int height, const char* mode) {
 }
 
 void NoteCrash(std::uint32_t code, const void* address) noexcept {
+#ifndef _WIN32
+    // Called from the signal handler: no locks, no allocation, no dladdr. What is still buffered
+    // (under half a second) is lost.
+    if (!g_recording.exchange(false) || g_crash_fd < 0) {
+        return;
+    }
+    const auto eboot = static_cast<std::uintptr_t>(MemoryPatcher::g_eboot_address);
+    const auto at = reinterpret_cast<std::uintptr_t>(address);
+    const bool in_eboot = eboot != 0 && at >= eboot && at - eboot < 0x8000000;
+    const auto t = static_cast<std::uint64_t>(NowMs());
+    CrashLine line;
+    line.Add("E ");
+    line.Add(t, 10);
+    line.Add(" crash ");
+    line.Add(code, 16);
+    line.Add(in_eboot ? " eboot+0x" : " ?+0x");
+    line.Add(in_eboot ? at - eboot : at, 16);
+    line.Add("\nE ");
+    line.Add(t, 10);
+    line.Add(" stop crash\n");
+    [[maybe_unused]] const auto written = write(g_crash_fd, line.text, line.size);
+#else
     try {
         if (!g_recording.load()) {
             return;
@@ -655,7 +711,6 @@ void NoteCrash(std::uint32_t code, const void* address) noexcept {
         std::string where = fmt::format("?+{:#x}", reinterpret_cast<std::uintptr_t>(address));
         const auto eboot = static_cast<std::uintptr_t>(MemoryPatcher::g_eboot_address);
         const auto at = reinterpret_cast<std::uintptr_t>(address);
-#ifdef _WIN32
         HMODULE module{};
         char name[MAX_PATH]{};
         if (address != nullptr &&
@@ -666,16 +721,7 @@ void NoteCrash(std::uint32_t code, const void* address) noexcept {
             const char* slash = std::strrchr(name, '\\');
             where = fmt::format("{}+{:#x}", slash ? slash + 1 : name,
                                 at - reinterpret_cast<std::uintptr_t>(module));
-        } else
-#else
-        Dl_info module{};
-        if (address != nullptr && dladdr(address, &module) != 0 && module.dli_fname != nullptr) {
-            const char* slash = std::strrchr(module.dli_fname, '/');
-            where = fmt::format("{}+{:#x}", slash ? slash + 1 : module.dli_fname,
-                                at - reinterpret_cast<std::uintptr_t>(module.dli_fbase));
-        } else
-#endif
-            if (eboot != 0 && at >= eboot && at - eboot < 0x8000000) {
+        } else if (eboot != 0 && at >= eboot && at - eboot < 0x8000000) {
             where = fmt::format("eboot+{:#x}", at - eboot);
         }
         const std::int64_t t = NowMs();
@@ -691,6 +737,7 @@ void NoteCrash(std::uint32_t code, const void* address) noexcept {
         }
     } catch (...) {
     }
+#endif
 }
 
 } // namespace Core::D1PlayTrace

@@ -771,6 +771,9 @@ void PS4_SYSV_ABI WidenView(D1DetourRegisters* regs, u64) {
 }
 
 void InstallWideViews() {
+    if (!Core::IsSupportedD1Build()) {
+        return;
+    }
     if (Read<u16>(MemoryPatcher::g_eboot_address + RenderWidth) <= 2048 &&
         Read<u16>(MemoryPatcher::g_eboot_address + RenderHeight) <= 2048) {
         return; // only with a render-size patch larger than 2048
@@ -855,6 +858,9 @@ void PS4_SYSV_ABI CursorWeight(D1DetourRegisters* regs, u64) {
 }
 
 void InstallRateRules() {
+    if (!Core::IsSupportedD1Build()) {
+        return; // some of these sites start with bytes any title could have
+    }
     InstallClothFix();
     if (const char* s = std::getenv("D1_RATE_RULES"); s != nullptr && std::strcmp(s, "0") == 0) {
         return;
