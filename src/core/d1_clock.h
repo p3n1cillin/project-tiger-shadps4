@@ -10,8 +10,9 @@
 #pragma once
 #include <stdint.h>
 
-#define D1_CLOCK_SEGS 64
-#define D1_CLOCK_KEEP 16             // the newest changes are never joined
+// Rate changes held exactly: 4.5 h of four a second. Past that the oldest half loses every other
+// one.
+#define D1_CLOCK_SEGS 65536
 #define D1_CLOCK_MUL 0x5916E0u       // f32 ticks x tick length
 #define D1_CLOCK_MUL_THUNK 0x241190u // jmp 0x5916E0, what another part of the game calls
 #define D1_CLOCK_ROUND 0x591C20u     // s32 ticks -> whole seconds
@@ -20,17 +21,18 @@
 // Every call (or tail jump) to D1_CLOCK_MUL or its thunk whose ticks end now: now - a stored tick,
 // the tick count itself, or a counter the game adds to as ticks pass. Left out: durations from
 // data, time remaining to a stored tick, differences of two stored ticks and phases (ticks modulo a
-// period).
+// period). Also 0x15B9EE, elapsed, but used beside the unconverted difference of two stored ticks
+// at 0x15B9CE: both or neither.
 static const uint32_t k_d1clock_since[] = {
-    0x14986C, 0x14A1E2, 0x156F16, 0x156F92, 0x159514, 0x1595D4, 0x159694, 0x159754, 0x15B9EE,
-    0x15BEDD, 0x15BFAD, 0x15C07D, 0x15DB9F, 0x15E72B, 0x15E820, 0x19AD26, 0x1A06AB, 0x1A37A5,
-    0x1A3FA0, 0x1B1F08, 0x1B40B6, 0x3B39E8, 0x3BD664, 0x3BE025, 0x3D0BBC, 0x3D0BEA, 0x3D1F4C,
-    0x3EC493, 0x3EC5E5, 0x3EC8CC, 0x3FFD39, 0x40B883, 0x42692D, 0x42698F, 0x4269F1, 0x447CD7,
-    0x454A99, 0x45F05A, 0x45FFC3, 0x4CAD4B, 0x4CB040, 0x4CB42F, 0x4F82DC, 0x50DAEC, 0x50DBCA,
-    0x5BE1B3, 0x5BE1D7, 0x5BE490, 0x5BE4B8, 0x5FADB3, 0x6013B5, 0x609B89, 0x612635, 0x6142D7,
-    0x61FEE3, 0x6289F4, 0x628A66, 0x628B0E, 0x628F32, 0x628FA4, 0x6317D2, 0x631A0E, 0x6499DD,
-    0x663929, 0x66D0E8, 0x66D628, 0x6B9E7D, 0x710E18, 0x72B521, 0x73E1FA, 0x741700, 0x741EEA,
-    0x7CE961, 0x9165C6, 0xBA8899, 0xBBC5E9, 0xBBC64B,
+    0x14986C, 0x14A1E2, 0x156F16, 0x156F92, 0x159514, 0x1595D4, 0x159694, 0x159754, 0x15BEDD,
+    0x15BFAD, 0x15C07D, 0x15DB9F, 0x15E72B, 0x15E820, 0x19AD26, 0x1A06AB, 0x1A37A5, 0x1A3FA0,
+    0x1B1F08, 0x1B40B6, 0x3B39E8, 0x3BD664, 0x3BE025, 0x3D0BBC, 0x3D0BEA, 0x3D1F4C, 0x3EC493,
+    0x3EC5E5, 0x3EC8CC, 0x3FFD39, 0x40B883, 0x42692D, 0x42698F, 0x4269F1, 0x447CD7, 0x454A99,
+    0x45F05A, 0x45FFC3, 0x4CAD4B, 0x4CB040, 0x4CB42F, 0x4F82DC, 0x50DAEC, 0x50DBCA, 0x5BE1B3,
+    0x5BE1D7, 0x5BE490, 0x5BE4B8, 0x5FADB3, 0x6013B5, 0x609B89, 0x612635, 0x6142D7, 0x61FEE3,
+    0x6289F4, 0x628A66, 0x628B0E, 0x628F32, 0x628FA4, 0x6317D2, 0x631A0E, 0x6499DD, 0x663929,
+    0x66D0E8, 0x66D628, 0x6B9E7D, 0x710E18, 0x72B521, 0x73E1FA, 0x741700, 0x741EEA, 0x7CE961,
+    0x9165C6, 0xBA8899, 0xBBC5E9, 0xBBC64B,
 };
 // The same, where the game reads the tick length and multiplies in line. The detour goes on the
 // instruction before the multiply: xmm0 holds the ticks there.
@@ -44,12 +46,13 @@ static const struct {
 
 typedef struct {
     int32_t tick;
-    double sec, period; // from tick on: sec + (t - tick) x period
+    double sec; // the time at this tick; to the next segment it runs straight
 } D1ClockSeg;
 
 typedef struct {
-    uint32_t seq; // odd while a writer is inside; the caller serializes writers
-    uint32_t n;   // 0: no rate change since the clock started, so every value is the game's own
+    uint32_t seq;  // odd while a writer is inside; the caller serializes writers
+    uint32_t n;    // 0: no rate change since the clock started, so every value is the game's own
+    double period; // tick length from the newest segment on
     D1ClockSeg seg[D1_CLOCK_SEGS];
 } D1Clock;
 
@@ -67,61 +70,44 @@ static inline void d1clock_restart(D1Clock* c) {
     c->n = 0;
 }
 
-// Full (a guard can move the rate four times a second for hours): the two neighbours whose join
-// bends time least become one, at their average rate. The join's ends keep their time, so the time
-// of day stays exact; a timer started inside a joined stretch is off by the bend (about a second
-// after three hours of a guard moving between 46 and 53, see clock_test; more between very
-// different rates).
-static inline void d1clock_merge(D1Clock* c) {
-    uint32_t best = 0;
-    double least = -1;
-    for (uint32_t i = 0; i + D1_CLOCK_KEEP < c->n; i++) {
-        const D1ClockSeg* s = &c->seg[i];
-        double span = (double)s[2].tick - s[0].tick;
-        double bend =
-            s[0].sec + ((double)s[1].tick - s[0].tick) * (s[2].sec - s[0].sec) / span - s[1].sec;
-        if (bend < 0)
-            bend = -bend;
-        if (least < 0 || bend < least)
-            least = bend, best = i;
-    }
-    D1ClockSeg* s = &c->seg[best];
-    s->period = (s[2].sec - s[0].sec) / ((double)s[2].tick - s[0].tick);
-    for (uint32_t i = best + 2; i < c->n; i++)
-        c->seg[i - 1] = c->seg[i];
-    c->n--;
-}
-
 // The rate changes at tick from old_rate to new_rate ticks a second.
 static inline void d1clock_change(D1Clock* c, int32_t tick, uint32_t old_rate, uint32_t new_rate) {
-    if (!old_rate || !new_rate)
+    if (!old_rate || !new_rate) {
         return;
-    if (c->n && tick < c->seg[c->n - 1].tick)
+    }
+    if (c->n && tick < c->seg[c->n - 1].tick) {
         c->n = 0; // the clock went back on its own
+    }
     if (!c->n) {
-        if (old_rate == new_rate)
+        if (old_rate == new_rate) {
             return;
-        int32_t from = tick < 0 ? tick : 0;
+        }
+        const int32_t from = tick < 0 ? tick : 0;
+        c->period = 1.0 / old_rate;
         c->seg[0].tick = from;
-        c->seg[0].period = 1.0 / old_rate;
-        c->seg[0].sec = from * c->seg[0].period;
+        c->seg[0].sec = from * c->period;
         c->n = 1;
     }
-    D1ClockSeg* last = &c->seg[c->n - 1];
-    double period = 1.0 / new_rate;
-    if (tick == last->tick) {
-        last->period = period;
-        return;
+    const D1ClockSeg* last = &c->seg[c->n - 1];
+    const double period = 1.0 / new_rate;
+    if (tick != last->tick) {
+        if (period == c->period) {
+            return;
+        }
+        const double sec = last->sec + ((double)tick - last->tick) * c->period;
+        if (c->n == D1_CLOCK_SEGS) {
+            // Full: every other segment of the oldest half goes. The kept ticks keep their time.
+            uint32_t to = 0;
+            for (uint32_t i = 0; i < c->n; i += i < D1_CLOCK_SEGS / 2 ? 2 : 1) {
+                c->seg[to++] = c->seg[i];
+            }
+            c->n = to;
+        }
+        c->seg[c->n].tick = tick;
+        c->seg[c->n].sec = sec;
+        c->n++;
     }
-    if (period == last->period)
-        return;
-    double sec = last->sec + ((double)tick - last->tick) * last->period;
-    if (c->n == D1_CLOCK_SEGS)
-        d1clock_merge(c);
-    c->seg[c->n].tick = tick;
-    c->seg[c->n].sec = sec;
-    c->seg[c->n].period = period;
-    c->n++;
+    c->period = period;
 }
 
 // ---- readers: lock-free, called hundreds of times a frame from any thread ----
@@ -142,10 +128,19 @@ static inline int32_t d1clock_tick(const volatile void* clk) {
     return *(const volatile int32_t*)((const volatile char*)clk + 0x0C);
 }
 static inline double d1clock_at(const D1Clock* c, uint32_t n, double t) {
-    uint32_t i = n - 1;
-    while (i && t < c->seg[i].tick)
-        i--;
-    return c->seg[i].sec + (t - c->seg[i].tick) * c->seg[i].period;
+    uint32_t i = 0, end = n; // the last segment at or before t, else the first
+    while (end - i > 1) {
+        const uint32_t mid = i + (end - i) / 2;
+        if (t < c->seg[mid].tick) {
+            end = mid;
+        } else {
+            i = mid;
+        }
+    }
+    const D1ClockSeg* s = &c->seg[i];
+    const double period =
+        i + 1 < n ? (s[1].sec - s->sec) / ((double)s[1].tick - s->tick) : c->period;
+    return s->sec + (t - s->tick) * period;
 }
 
 // The clock's time in seconds (the game's: tick count x tick length).

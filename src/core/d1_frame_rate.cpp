@@ -933,10 +933,15 @@ float TicksNow(float ticks) {
                       : ticks;
 }
 
-void PS4_SYSV_ABI RestartClock(D1DetourRegisters*, u64) {
+void PS4_SYSV_ABI RestartClock(D1DetourRegisters* regs, u64 site) {
     std::scoped_lock lock{g_clock_mutex};
     d1clock_write_begin(&g_clock);
     d1clock_restart(&g_clock);
+    // set_tick stores edi after this callback, outside the lock: store it here too, so that a rate
+    // change in between starts from the new tick.
+    if (const uintptr_t clock = EngineClock(); site == ClockSetTick && clock != 0) {
+        Write<u32>(clock + 0x0C, static_cast<u32>(regs->rdi));
+    }
     d1clock_write_end(&g_clock);
 }
 
