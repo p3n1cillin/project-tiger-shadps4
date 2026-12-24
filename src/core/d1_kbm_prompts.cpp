@@ -38,6 +38,7 @@
 #include "common/path_util.h"
 #include "core/cpu_patches.h"
 #include "core/d1_kbm_prompts.h"
+#include "core/d1_memory.h"
 
 namespace Core::D1KbmPrompts {
 
@@ -93,7 +94,7 @@ bool Writable(const void* p) {
     const DWORD protect = info.Protect & 0xff;
     return protect == PAGE_READWRITE || protect == PAGE_EXECUTE_READWRITE;
 #else
-    return false;
+    return Core::D1Memory::Writable(reinterpret_cast<u64>(p));
 #endif
 }
 

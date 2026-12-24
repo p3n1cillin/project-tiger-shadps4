@@ -37,6 +37,7 @@
 #include "core/d1_frame_rate.h"
 #include "core/d1_frame_time.h"
 #include "core/d1_jump_timing.h"
+#include "core/d1_memory.h"
 #include "core/d1_native_video.h"
 #include "core/d1_playtrace.h"
 #include "core/d1_qol.h"
@@ -110,7 +111,9 @@ bool Mapped(uintptr_t addr, u64 size) {
         at = next;
     }
 #else
-    // Other hosts: the range check only.
+    if (D1Memory::Faults(addr, size)) {
+        return false;
+    }
 #endif
     return true;
 }

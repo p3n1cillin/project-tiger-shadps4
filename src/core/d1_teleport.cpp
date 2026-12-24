@@ -17,6 +17,7 @@
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "common/types.h"
+#include "core/d1_memory.h"
 #include "core/d1_playtrace.h"
 #include "core/d1_teleport.h"
 
@@ -24,9 +25,6 @@
 #include <windows.h>
 #elif defined(__linux__)
 #include <cstdio>
-#include <sys/types.h>
-#include <sys/uio.h>
-#include <unistd.h>
 #endif
 
 namespace Core::D1Teleport {
@@ -91,7 +89,14 @@ bool Accessible(u64 address, size_t size, bool write) {
     std::fclose(maps);
     return cursor >= end;
 #else
-    return false;
+    // macOS: ask for one byte of each page.
+    for (u64 at = address; at < address + size; at = (at & ~u64{0xFFF}) + 0x1000) {
+        u8 byte;
+        if (write ? !Core::D1Memory::Writable(at) : !Core::D1Memory::Copy(at, &byte, 1)) {
+            return false;
+        }
+    }
+    return true;
 #endif
 }
 
@@ -102,13 +107,8 @@ bool Read(u64 address, T& out) {
     return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(address), &out,
                              sizeof(T), &done) &&
            done == sizeof(T);
-#elif defined(__linux__)
-    // process_vm_readv on ourselves fails with EFAULT on an unmapped address instead of crashing.
-    iovec local{&out, sizeof(T)};
-    iovec remote{reinterpret_cast<void*>(address), sizeof(T)};
-    return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(sizeof(T));
 #else
-    return false;
+    return Core::D1Memory::Copy(address, &out, sizeof(T));
 #endif
 }
 
@@ -119,12 +119,8 @@ bool Write(u64 address, const T& value) {
     return WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<LPVOID>(address), &value,
                               sizeof(T), &done) &&
            done == sizeof(T);
-#elif defined(__linux__)
-    iovec local{const_cast<T*>(&value), sizeof(T)};
-    iovec remote{reinterpret_cast<void*>(address), sizeof(T)};
-    return process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(sizeof(T));
 #else
-    return false;
+    return Core::D1Memory::Paste(address, &value, sizeof(T));
 #endif
 }
 
