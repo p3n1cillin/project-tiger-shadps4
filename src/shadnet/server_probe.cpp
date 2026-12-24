@@ -69,7 +69,10 @@ ProbeInfo ProbeServer(const std::string& host, u16 port, u32 timeout_ms) {
         connect_host = *address;
     }
 
-    if (::getaddrinfo(connect_host.c_str(), std::to_string(port).c_str(), &hints, &res_list) != 0 ||
+    const u16 connect_port = // D1 FORK-LOCAL: D1_NET_MOVED_PORTS
+        Core::Net::D1Contained::EmulatorPort(Core::Net::D1Contained::Active(), host, port);
+    if (::getaddrinfo(connect_host.c_str(), std::to_string(connect_port).c_str(), &hints,
+                      &res_list) != 0 ||
         !res_list) {
         LOG_WARNING(ShadNet, "probe: DNS resolution failed for '{}'", host);
         return info; // Unreachable

@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "common/types.h"
@@ -54,10 +55,13 @@ struct Config {
     u16 low_port_offset = 0;        // D1_NET_LOW_PORT_OFFSET: guest ports below 1024 go to port+N
     bool has_host_ports = false;    // D1_NET_HOST_PORTS was given (and valid)
     std::vector<u16> host_ports;    // the only host ports (after the offset) the guest may reach
+    // D1_NET_MOVED_PORTS: {P, Q}, guest port P at the relay is host port Q instead.
+    std::vector<std::pair<u16, u16>> moved_ports;
 };
 
 inline constexpr u32 LoopbackAddress = 0x7f000001;
 inline constexpr size_t MaxHostPorts = 16;
+inline constexpr size_t MaxMovedPorts = 16;
 inline constexpr u16 RelayShadnetPort = 31313; // the relay's role-1 listener, never a guest bind
 inline constexpr const char* DefaultGuestAddress = "10.77.0.2";
 inline constexpr u32 PeerNetMask = 0xffff0000;
@@ -88,11 +92,13 @@ Config BuildConfig(const std::optional<std::string>& contained,
                    const std::optional<std::string>& hosts_text,
                    const std::optional<std::string>& low_port_offset = std::nullopt,
                    const std::optional<std::string>& host_ports = std::nullopt,
-                   const std::optional<std::string>& self = std::nullopt);
+                   const std::optional<std::string>& self = std::nullopt,
+                   const std::optional<std::string>& moved_ports = std::nullopt);
 // The address the game is told is its own: D1_NET_SELF, else V.
 u32 OwnAddress(const Config& config);
 std::string StartupMessage(const Config& config);
-// True when the config has no host port list, or the (host byte order) port is in it.
+// True when the config has no host port list, or the (host byte order) port is in it, or it is
+// where a port in it was moved to.
 bool HostPortAllowed(const Config& config, u16 port);
 
 enum class NameKind {
@@ -112,18 +118,22 @@ bool TranslateDestination(const Config& config, const sockaddr* addr, socklen_t 
                           sockaddr_storage* out, socklen_t* out_len);
 bool TranslateBind(const Config& config, const sockaddr* addr, socklen_t len, sockaddr_storage* out,
                    socklen_t* out_len);
-// B and G become V; with bound_any, G becomes 0.0.0.0, what the guest bound. With a low port
-// offset, a port in [N, N+1023] on B is shown as the guest port it stands for (minus N).
+// B and G become V; with bound_any, G becomes 0.0.0.0, what the guest bound. On B a moved port Q
+// is shown as P, and with a low port offset a port in [N, N+1023] as minus N.
 void TranslateToGuest(const Config& config, sockaddr* addr, socklen_t len, bool bound_any);
 
 // The emulator's own clients: a loopback literal, V (as B) or a D1_NET_HOSTS name (as B).
 // Returns the address to connect to, or nullopt to fail as offline.
 std::optional<std::string> EmulatorConnectAddress(const Config& config, std::string_view host);
 std::optional<std::string> UrlHost(std::string_view url);
+// The port those clients connect to: the relay serves them on B and on 127.0.0.1, so a moved port
+// counts for a host that is either; anything else keeps its port.
+u16 EmulatorPort(const Config& config, std::string_view host, u16 port);
 
-// With a low port offset, scheme://host[:port][path] for a host that goes to the relay and whose
-// effective port (explicit, else 80/443) is below 1024 gets port+N; anything else is returned as
-// given. Build the client from this and pass the ORIGINAL URL to ContainHttpClient.
+// scheme://host[:port][path] gets the host port of its effective port (explicit, else 80/443): a
+// moved port for B or 127.0.0.1, or port+N below 1024 for B with a low port offset; anything else
+// is returned as given. Build the client from this and pass the ORIGINAL URL to
+// ContainHttpClient.
 std::string ContainedBaseUrl(std::string_view base_url);
 // The original authority ("name" or "name:port") for the Host header, only when ContainedBaseUrl
 // moved the port; nullopt otherwise.

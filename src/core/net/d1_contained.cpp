@@ -49,31 +49,84 @@ bool ValidRelay(u32 address, bool has_host_ports) {
            address != 0x7f000000 && address != 0x7fffffff;
 }
 
+// A decimal port, 1..65535.
+std::optional<u16> ParsePort(std::string_view text) {
+    if (text.empty() || text.size() > 5) {
+        return std::nullopt;
+    }
+    u32 value = 0;
+    for (const char c : text) {
+        if (c < '0' || c > '9') {
+            return std::nullopt;
+        }
+        value = value * 10 + static_cast<u32>(c - '0');
+    }
+    if (value < 1 || value > 65535) {
+        return std::nullopt;
+    }
+    return static_cast<u16>(value);
+}
+
 bool ParseHostPorts(std::string_view text, std::vector<u16>* out) {
     size_t pos = 0;
     while (true) {
         const size_t end = text.find(',', pos);
         const std::string_view part =
             Trim(text.substr(pos, end == std::string_view::npos ? end : end - pos));
-        if (part.empty() || part.size() > 5 || out->size() >= MaxHostPorts) {
+        const auto port = ParsePort(part);
+        if (!port || out->size() >= MaxHostPorts) {
             return false;
         }
-        u32 value = 0;
-        for (const char c : part) {
-            if (c < '0' || c > '9') {
-                return false;
-            }
-            value = value * 10 + static_cast<u32>(c - '0');
-        }
-        if (value < 1 || value > 65535) {
-            return false;
-        }
-        out->push_back(static_cast<u16>(value));
+        out->push_back(*port);
         if (end == std::string_view::npos) {
             return true;
         }
         pos = end + 1;
     }
+}
+
+// "P=Q[,P=Q...]", no P and no Q twice.
+bool ParseMovedPorts(std::string_view text, std::vector<std::pair<u16, u16>>* out) {
+    size_t pos = 0;
+    while (true) {
+        const size_t end = text.find(',', pos);
+        const std::string_view part =
+            text.substr(pos, end == std::string_view::npos ? end : end - pos);
+        const size_t equals = part.find('=');
+        if (equals == std::string_view::npos || out->size() >= MaxMovedPorts) {
+            return false;
+        }
+        const auto from = ParsePort(Trim(part.substr(0, equals)));
+        const auto to = ParsePort(Trim(part.substr(equals + 1)));
+        if (!from || !to || std::any_of(out->begin(), out->end(), [&](const auto& moved) {
+                return moved.first == *from || moved.second == *to;
+            })) {
+            return false;
+        }
+        out->emplace_back(*from, *to);
+        if (end == std::string_view::npos) {
+            return true;
+        }
+        pos = end + 1;
+    }
+}
+
+// D1 FORK-LOCAL: Linux keeps ports below 1024 for root, so under Wine/Proton the relay cannot
+// bind them; the guest still connects to 80/443 and the relay listens at port+N.
+u16 OffsetPort(const Config& config, u16 port) {
+    return config.low_port_offset != 0 && port < 1024
+               ? static_cast<u16>(port + config.low_port_offset)
+               : port;
+}
+
+// The relay's host port for a guest port: D1_NET_MOVED_PORTS wins over the offset.
+u16 RelayHostPort(const Config& config, u16 port) {
+    for (const auto& [from, to] : config.moved_ports) {
+        if (from == port) {
+            return to;
+        }
+    }
+    return OffsetPort(config, port);
 }
 
 bool ValidGuest(u32 address) {
@@ -160,8 +213,9 @@ Config LoadFromEnvironment() {
     }
     const auto low_port_offset = Getenv("D1_NET_LOW_PORT_OFFSET");
     const auto host_ports = Getenv("D1_NET_HOST_PORTS");
-    Config config = BuildConfig(contained, guest_ip, hosts_path.has_value(), hosts_text,
-                                low_port_offset, host_ports, Getenv("D1_NET_SELF"));
+    Config config =
+        BuildConfig(contained, guest_ip, hosts_path.has_value(), hosts_text, low_port_offset,
+                    host_ports, Getenv("D1_NET_SELF"), Getenv("D1_NET_MOVED_PORTS"));
     const auto peer_net = ParseIpv4(Getenv("D1_NET_PEER_NET").value_or(""));
     if (config.self != 0 && peer_net && (*peer_net >> 24) == 127 && (*peer_net & 0xffff) == 0) {
         config.peer_net = *peer_net;
@@ -172,6 +226,10 @@ Config LoadFromEnvironment() {
         if (config.low_port_offset != 0) {
             Emit(LogLevel::Info, "D1 contained network: ports below 1024 to the relay +" +
                                      std::to_string(config.low_port_offset));
+        }
+        for (const auto& [from, to] : config.moved_ports) {
+            Emit(LogLevel::Info, "D1 contained network: port " + std::to_string(from) +
+                                     " to the relay is " + std::to_string(to));
         }
         if (config.ignored_hosts_lines != 0) {
             Emit(LogLevel::Warning,
@@ -309,7 +367,8 @@ Config BuildConfig(const std::optional<std::string>& contained,
                    const std::optional<std::string>& hosts_text,
                    const std::optional<std::string>& low_port_offset,
                    const std::optional<std::string>& host_ports,
-                   const std::optional<std::string>& self) {
+                   const std::optional<std::string>& self,
+                   const std::optional<std::string>& moved_ports) {
     Config config;
     if (!contained) {
         return config; // not set at all: off. Set but blank is an error.
@@ -363,6 +422,14 @@ Config BuildConfig(const std::optional<std::string>& contained,
         }
         config.low_port_offset = static_cast<u16>(offset);
     }
+    if (moved_ports && !Trim(*moved_ports).empty() &&
+        !ParseMovedPorts(*moved_ports, &config.moved_ports)) {
+        config.moved_ports.clear();
+        config.error = "D1_NET_MOVED_PORTS=" + *moved_ports +
+                       " is not a list of 1 to 16 P=Q port pairs (1..65535) separated by commas, "
+                       "no P or Q twice";
+        return config;
+    }
     config.has_host_ports = host_ports.has_value();
     config.host_ports = std::move(ports);
     config.relay = *relay;
@@ -406,8 +473,15 @@ u32 OwnAddress(const Config& config) {
 }
 
 bool HostPortAllowed(const Config& config, u16 port) {
-    return !config.has_host_ports || std::find(config.host_ports.begin(), config.host_ports.end(),
-                                               port) != config.host_ports.end();
+    const auto listed = [&](u16 p) {
+        return std::find(config.host_ports.begin(), config.host_ports.end(), p) !=
+               config.host_ports.end();
+    };
+    return !config.has_host_ports || listed(port) ||
+           std::any_of(config.moved_ports.begin(), config.moved_ports.end(),
+                       [&](const auto& moved) {
+                           return moved.second == port && listed(OffsetPort(config, moved.first));
+                       });
 }
 
 NameResult ResolveName(const Config& config, std::string_view name) {
@@ -445,12 +519,7 @@ bool TranslateDestination(const Config& config, const sockaddr* addr, socklen_t 
         return true;
     }
     if (ip == config.guest) {
-        // D1 FORK-LOCAL: Linux keeps ports below 1024 for root, so under Wine/Proton the relay
-        // cannot bind them; the guest still connects to 80/443 and the relay listens at port+N.
-        const u32 host_port = ntohs(port);
-        if (config.low_port_offset != 0 && host_port < 1024) {
-            port = htons(static_cast<u16>(host_port + config.low_port_offset));
-        }
+        port = htons(RelayHostPort(config, ntohs(port)));
         if (!HostPortAllowed(config, ntohs(port))) {
             return false;
         }
@@ -458,9 +527,18 @@ bool TranslateDestination(const Config& config, const sockaddr* addr, socklen_t 
         return true;
     }
     if (ip == LoopbackAddress) {
-        // D1 FORK-LOCAL: with B = 127.0.0.1 this is the relay too, so the port list applies.
-        if (config.relay == LoopbackAddress && !HostPortAllowed(config, ntohs(port))) {
-            return false;
+        // D1 FORK-LOCAL: with B = 127.0.0.1 this is the relay too, so the moved ports and the
+        // port list apply.
+        if (config.relay == LoopbackAddress) {
+            for (const auto& [from, to] : config.moved_ports) {
+                if (from == ntohs(port)) {
+                    port = htons(to);
+                    break;
+                }
+            }
+            if (!HostPortAllowed(config, ntohs(port))) {
+                return false;
+            }
         }
         MakeIpv4(ip, port, out, out_len);
         return true;
@@ -515,11 +593,20 @@ void TranslateToGuest(const Config& config, sockaddr* addr, socklen_t len, bool 
     } else if (ip == config.relay || ip == config.bind) {
         auto* in = reinterpret_cast<sockaddr_in*>(addr);
         in->sin_addr.s_addr = htonl(config.guest);
-        // The inverse of the low port move in TranslateDestination, for the relay's address only.
-        // N must keep [N, N+1023] clear of the relay's own ports (20000 does).
+        if (ip != config.relay) {
+            return;
+        }
+        // The inverse of the port moves in TranslateDestination, for the relay's address only.
+        // A moved port first: its Q can lie in the offset's range. N must keep [N, N+1023] clear
+        // of the relay's own ports (20000 does).
         const u32 host_port = ntohs(port);
-        if (ip == config.relay && config.low_port_offset != 0 &&
-            host_port >= config.low_port_offset &&
+        for (const auto& [from, to] : config.moved_ports) {
+            if (to == host_port) {
+                in->sin_port = htons(from);
+                return;
+            }
+        }
+        if (config.low_port_offset != 0 && host_port >= config.low_port_offset &&
             host_port <= static_cast<u32>(config.low_port_offset) + 1023) {
             in->sin_port = htons(static_cast<u16>(host_port - config.low_port_offset));
         }
@@ -607,6 +694,18 @@ std::optional<std::string> EmulatorConnectAddress(const Config& config, std::str
     return std::nullopt;
 }
 
+u16 EmulatorPort(const Config& config, std::string_view host, u16 port) {
+    const auto address = EmulatorConnectAddress(config, host);
+    if (address == FormatIpv4(config.relay) || address == FormatIpv4(LoopbackAddress)) {
+        for (const auto& [from, to] : config.moved_ports) {
+            if (from == port) {
+                return to;
+            }
+        }
+    }
+    return port;
+}
+
 namespace {
 
 // The pieces of scheme://host[:port][path] that ContainedBaseUrl needs.
@@ -667,18 +766,22 @@ std::optional<UrlParts> SplitBaseUrl(std::string_view url) {
     return parts;
 }
 
-// Set when the URL names the relay and its port would be moved by the low port offset.
+// The host port of a URL's port: guest sockets' rule for B, EmulatorPort for 127.0.0.1.
+u16 UrlHostPort(const Config& config, const UrlParts& parts) {
+    const u16 port = static_cast<u16>(parts.effective_port);
+    return EmulatorConnectAddress(config, parts.host_text) == FormatIpv4(config.relay)
+               ? RelayHostPort(config, port)
+               : EmulatorPort(config, parts.host_text, port);
+}
+
+// Set when the URL's port is another on the host.
 std::optional<UrlParts> MovedUrl(const Config& config, std::string_view base_url) {
-    if (config.mode != Mode::Contained || config.low_port_offset == 0) {
+    if (config.mode != Mode::Contained) {
         return std::nullopt;
     }
     const auto parts = SplitBaseUrl(base_url);
-    if (!parts || parts->effective_port >= 1024 ||
-        UrlHost(base_url) != std::string(parts->host_text)) {
-        return std::nullopt;
-    }
-    const auto address = EmulatorConnectAddress(config, parts->host_text);
-    if (!address || *address != FormatIpv4(config.relay)) {
+    if (!parts || UrlHost(base_url) != std::string(parts->host_text) ||
+        UrlHostPort(config, *parts) == parts->effective_port) {
         return std::nullopt;
     }
     return parts;
@@ -692,10 +795,9 @@ std::string ContainedBaseUrl(std::string_view base_url) {
     if (!parts) {
         return std::string(base_url);
     }
-    // D1 FORK-LOCAL: the emulator's own clients take the same low port move as guest sockets.
+    // D1 FORK-LOCAL: the emulator's own clients take the same port moves as guest sockets.
     return std::string(parts->scheme) + "://" + std::string(parts->host_text) + ':' +
-           std::to_string(parts->effective_port + config.low_port_offset) +
-           std::string(parts->path);
+           std::to_string(UrlHostPort(config, *parts)) + std::string(parts->path);
 }
 
 std::optional<std::string> ContainedHostHeader(std::string_view base_url) {

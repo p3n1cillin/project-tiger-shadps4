@@ -507,6 +507,131 @@ TEST(D1ContainedHostPorts, ListAppliesAfterTheLowPortOffset) {
     }
 }
 
+Config Moved(const std::optional<std::string>& moved,
+             const std::optional<std::string>& offset = std::nullopt,
+             const std::optional<std::string>& ports = std::nullopt,
+             const std::string& relay = "127.77.0.2") {
+    return BuildConfig(relay, std::nullopt, true, Hosts, offset, ports, std::nullopt, moved);
+}
+
+TEST(D1ContainedMovedPorts, ConfigParsing) {
+    using Pairs = std::vector<std::pair<u16, u16>>;
+    EXPECT_TRUE(Moved(std::nullopt).moved_ports.empty());
+    EXPECT_EQ(Moved("").mode, Mode::Contained);
+    EXPECT_EQ(Moved("8080=28180").moved_ports, (Pairs{{8080, 28180}}));
+    EXPECT_EQ(Moved(" 8080 = 28180 ,\t1=65535 ").moved_ports, (Pairs{{8080, 28180}, {1, 65535}}));
+    std::string list = "1=101";
+    for (int i = 2; i <= 16; ++i) {
+        list += "," + std::to_string(i) + "=" + std::to_string(100 + i);
+    }
+    EXPECT_EQ(Moved(list).moved_ports.size(), 16u);
+    for (const std::string& bad :
+         {list + ",17=117", std::string("80=1000,80=1001"), std::string("80=1000,81=1000"),
+          std::string("0=1000"), std::string("80=0"), std::string("65536=1000"),
+          std::string("80=65536"), std::string("80"), std::string("80="), std::string("=80"),
+          std::string("80=1000,"), std::string("80=1000=2"), std::string("80=10x0"),
+          std::string("-1=80"), std::string("8 0=1000"), std::string("junk")}) {
+        const Config c = Moved(bad);
+        EXPECT_EQ(c.mode, Mode::FailClosed) << bad;
+        EXPECT_NE(c.error.find("D1_NET_MOVED_PORTS=" + bad), std::string::npos) << bad;
+    }
+    // Only with D1_NET_CONTAINED.
+    EXPECT_EQ(BuildConfig(std::nullopt, std::nullopt, false, std::nullopt, std::nullopt,
+                          std::nullopt, std::nullopt, "junk")
+                  .mode,
+              Mode::Off);
+}
+
+TEST(D1ContainedMovedPorts, OutAndBackWithAndWithoutTheLowPortOffset) {
+    for (const bool offset : {false, true}) {
+        // 20180 is inside the offset's range: the moved port must win in both directions.
+        const Config c = Moved("80=20180,8080=28180",
+                               offset ? std::optional<std::string>("20000") : std::nullopt);
+        ASSERT_EQ(c.mode, Mode::Contained);
+        for (const auto [guest_port, host_port] : {std::pair<u16, u16>{80, 20180},
+                                                   {8080, 28180},
+                                                   {443, static_cast<u16>(offset ? 20443 : 443)},
+                                                   {3074, 3074}}) {
+            sockaddr_in out{};
+            ASSERT_TRUE(Translate(c, V4(Ip(10, 77, 0, 2), guest_port), &out));
+            EXPECT_EQ(Host32(out), Ip(127, 77, 0, 2));
+            EXPECT_EQ(ntohs(out.sin_port), host_port);
+            TranslateToGuest(c, reinterpret_cast<sockaddr*>(&out), sizeof(out), false);
+            EXPECT_EQ(Host32(out), Ip(10, 77, 0, 2));
+            EXPECT_EQ(ntohs(out.sin_port), guest_port);
+        }
+        // Another loopback address, a bind and a source on G are not the relay's.
+        sockaddr_in out{};
+        ASSERT_TRUE(Translate(c, V4(LoopbackAddress, 8080), &out));
+        EXPECT_EQ(ntohs(out.sin_port), 8080);
+        ASSERT_TRUE(Translate(c, V4(0, 8080), &out, true));
+        EXPECT_EQ(ntohs(out.sin_port), 8080);
+        sockaddr_in own = V4(Ip(127, 77, 0, 1), 28180);
+        TranslateToGuest(c, reinterpret_cast<sockaddr*>(&own), sizeof(own), false);
+        EXPECT_EQ(ntohs(own.sin_port), 28180);
+    }
+}
+
+TEST(D1ContainedMovedPorts, TheHostPortListAllowsQWhenItAllowsP) {
+    for (const char* relay : {"127.0.0.1", "127.77.0.2"}) {
+        const Config c = Moved("8080=28180,443=20543,9000=29100", "20000", "8080,20443", relay);
+        ASSERT_EQ(c.mode, Mode::Contained) << relay;
+        sockaddr_in out{};
+        ASSERT_TRUE(Translate(c, V4(Ip(10, 77, 0, 2), 8080), &out));
+        EXPECT_EQ(ntohs(out.sin_port), 28180);
+        ASSERT_TRUE(Translate(c, V4(Ip(10, 77, 0, 2), 443), &out));
+        EXPECT_EQ(ntohs(out.sin_port), 20543);
+        EXPECT_FALSE(Translate(c, V4(Ip(10, 77, 0, 2), 9000), &out)); // P is not listed
+        EXPECT_TRUE(HostPortAllowed(c, 28180));
+        EXPECT_TRUE(HostPortAllowed(c, 20543));
+        EXPECT_FALSE(HostPortAllowed(c, 29100));
+    }
+    // With B = 127.0.0.1 a guest connect to 127.0.0.1 is the relay's, and a bind stays off Q.
+    const Config c = Moved("8080=28180", std::nullopt, "8080", "127.0.0.1");
+    sockaddr_in out{};
+    ASSERT_TRUE(Translate(c, V4(LoopbackAddress, 8080), &out));
+    EXPECT_EQ(ntohs(out.sin_port), 28180);
+    TranslateToGuest(c, reinterpret_cast<sockaddr*>(&out), sizeof(out), false);
+    EXPECT_EQ(ntohs(out.sin_port), 8080);
+    EXPECT_FALSE(Translate(c, V4(0, 28180), &out, true));
+}
+
+TEST(D1ContainedMovedPorts, EmulatorClientUrlsUseTheMovedPort) {
+    for (const bool offset : {false, true}) {
+        const Config c = Moved("443=20543,8080=28180",
+                               offset ? std::optional<std::string>("20000") : std::nullopt);
+        OverrideForTesting(&c);
+        EXPECT_EQ(ContainedBaseUrl("https://signon.example.net"),
+                  "https://signon.example.net:20543");
+        EXPECT_EQ(ContainedBaseUrl("http://10.77.0.2:8080/a"), "http://10.77.0.2:28180/a");
+        EXPECT_EQ(ContainedBaseUrl("http://signon.example.net"),
+                  offset ? "http://signon.example.net:20080" : "http://signon.example.net");
+        EXPECT_EQ(ContainedBaseUrl("http://www.example.com:8080"), "http://www.example.com:8080");
+        EXPECT_EQ(ContainedHostHeader("https://signon.example.net"), "signon.example.net");
+        EXPECT_EQ(ContainedHostHeader("http://signon.example.net:8080"), "signon.example.net:8080");
+        OverrideForTesting(nullptr);
+    }
+}
+
+TEST(D1ContainedMovedPorts, TheEmulatorsOwnClientsFollowOnTheRelayAndOn127001) {
+    const Config c = Moved("31313=21413,31315=21415");
+    for (const char* host :
+         {"signon.example.net", "127.0.0.1", "localhost", "127.77.0.2", "10.77.0.2"}) {
+        EXPECT_EQ(EmulatorPort(c, host, 31313), 21413) << host;
+        EXPECT_EQ(EmulatorPort(c, host, 31314), 31314) << host;
+    }
+    for (const char* host : {"www.example.com", "127.0.0.2", "::1", "192.0.2.1"}) {
+        EXPECT_EQ(EmulatorPort(c, host, 31313), 31313) << host;
+    }
+    EXPECT_EQ(EmulatorPort(Config{}, "127.0.0.1", 31313), 31313);
+    OverrideForTesting(&c);
+    EXPECT_EQ(ContainedBaseUrl("http://127.0.0.1:31315"), "http://127.0.0.1:21415");
+    EXPECT_EQ(ContainedBaseUrl("http://localhost:31315/x"), "http://localhost:21415/x");
+    EXPECT_EQ(ContainedHostHeader("http://127.0.0.1:31315"), "127.0.0.1:31315");
+    EXPECT_EQ(ContainedBaseUrl("http://www.example.com:31315"), "http://www.example.com:31315");
+    OverrideForTesting(nullptr);
+}
+
 TEST(D1ContainedDestination, LoopbackIsUnchanged) {
     sockaddr_in out{};
     ASSERT_TRUE(Translate(Contained(), V4(LoopbackAddress, 8788), &out));
@@ -924,6 +1049,37 @@ TEST_F(D1ContainedSockets, TcpConnectToTheGuestAddressReachesTheRelay) {
     char got[8]{};
     EXPECT_EQ(::recv(accepted, got, sizeof(got), 0), 5);
     EXPECT_EQ(std::string(got, 5), "hello");
+}
+
+TEST_F(D1ContainedSockets, UdpOnAMovedPortGoesToQAndComesBackFromP) {
+    sockaddr_in relay{};
+    const auto udp = RelaySocket(SOCK_DGRAM, &relay);
+    if (udp == Host::InvalidSocket) {
+        GTEST_SKIP() << "127.77.0.2 is not bindable here";
+    }
+    const u16 q = ntohs(relay.sin_port);
+    const u16 p = q == 8080 ? 8081 : 8080;
+    config_.moved_ports = {{p, q}};
+
+    const s32 client = Guest(SOCK_DGRAM);
+    const sockaddr_in to = V4(config_.guest, p);
+    ASSERT_EQ(SocketSendTo(client, "x", 1, 0, false, Sa(to), sizeof(to)).value, 1);
+    ASSERT_TRUE(Readable(udp));
+    char got[8]{};
+    sockaddr_in from{};
+    socklen_t from_len = sizeof(from);
+    ASSERT_EQ(::recvfrom(udp, got, sizeof(got), 0, reinterpret_cast<sockaddr*>(&from), &from_len),
+              1);
+    ASSERT_EQ(::sendto(udp, "y", 1, 0, reinterpret_cast<sockaddr*>(&from), from_len), 1);
+
+    sockaddr_in source{};
+    socklen_t source_len = sizeof(source);
+    ASSERT_EQ(SocketRecvFrom(client, got, sizeof(got), 0, false,
+                             reinterpret_cast<sockaddr*>(&source), &source_len)
+                  .value,
+              1);
+    EXPECT_EQ(Host32(source), Ip(10, 77, 0, 2));
+    EXPECT_EQ(ntohs(source.sin_port), p);
 }
 
 TEST(D1ContainedLoopbackSockets, UnboundUdpSendUsesTheImplicitBindToLoopback) {
