@@ -958,7 +958,9 @@ void DrawTesterTab() {
     if (ImGui::Button("Screenshot with overlays")) {
         TakeScreenshot(VideoCore::ScreenshotRequest::WithOverlays);
     }
-    ImGui::TextDisabled("The same as F12 and Alt+F12.");
+    ImGui::TextDisabled("The same as %s and %s.",
+                        D1Controls::KeyName("hotkey_capture_frame").c_str(),
+                        D1Controls::KeyName("hotkey_screenshot_with_overlays").c_str());
 
     Heading("Stats overlay");
     for (int i = 0; i < static_cast<int>(StatsNames.size()); ++i) {
@@ -1077,27 +1079,23 @@ void DrawTesterTab() {
     }
 
     Heading("Hotkeys");
-    struct Hotkey {
-        const char* keys;
-        const char* what;
+    const auto row = [](const std::string& keys, const char* what) {
+        Label(keys.c_str());
+        ImGui::TextUnformatted(what);
     };
-    // The defaults in the input scripts (input_handler.cpp); a player can rebind them there.
-    const Hotkey keys[] = {
-        {"F10", "Open or close this panel"},
-        {"Esc", "Close this panel"},
-        {"F12", "Screenshot"},
-        {"Alt + F12", "Screenshot with overlays"},
-        {"F11", "Full screen"},
-        {"F9", "Pause"},
-        {"F7", "Mouse as stick on or off"},
+    const auto bound = [&](const char* hotkey, const char* what) {
+        row(D1Controls::KeyName(hotkey), what);
     };
-    for (const auto& key : keys) {
-        Label(key.keys);
-        ImGui::TextUnformatted(key.what);
-    }
+    // Rebound in Controls > Shortcuts, or by the hotkey_* lines of the input configs.
+    bound("hotkey_d1_panel", "Open or close this panel");
+    row("Esc", "Close this panel");
+    bound("hotkey_capture_frame", "Screenshot");
+    bound("hotkey_screenshot_with_overlays", "Screenshot with overlays");
+    bound("hotkey_fullscreen", "Full screen");
+    bound("hotkey_pause", "Pause");
+    bound("hotkey_toggle_mouse_to_joystick", "Mouse as stick on or off");
     if (D1Teleport::Enabled()) {
-        Label("F1");
-        ImGui::TextUnformatted("Teleport forward");
+        bound("hotkey_d1_teleport", "Teleport forward");
     }
 }
 
@@ -1251,19 +1249,27 @@ bool ProcessEvent(const SDL_Event& event) {
     if (D1Controls::ProcessEvent(event, IsOpen())) {
         return true; // D1: the key a Controls rebind waited for
     }
-    // D1: F1, not F7: F7 is upstream's mouse-to-joystick toggle (global.ini), which players press
-    // to free and re-lock the mouse; sharing it teleported them each time.
-    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key == SDLK_F1 &&
-        D1Teleport::Enabled()) {
-        D1Teleport::Press();
-    }
-    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key == SDLK_F10) {
-        open.store(!open.load());
-        FreeCursorWhileOpen();
-        return true;
-    }
-    if (event.type == SDL_EVENT_KEY_UP && event.key.key == SDLK_F10) {
-        return true; // D1: this hotkey belongs to Video, including its release edge
+    // D1: hotkey_d1_panel (F10) and hotkey_d1_teleport (F1). Every edge is consumed, so neither the
+    // game nor another hotkey on the same key acts as well. A character typed in a text box is left
+    // to the box.
+    if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
+        const SDL_Keycode key = event.key.key;
+        const bool press = event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat;
+        const bool typing = key >= SDLK_SPACE && key < SDLK_DELETE && ImGui::GetIO().WantTextInput;
+        if (!typing && key == D1Controls::PanelKey()) {
+            if (press) {
+                open.store(!open.load());
+                FreeCursorWhileOpen();
+            }
+            return true;
+        }
+        if (!typing && key != SDLK_UNKNOWN && D1Teleport::Enabled() &&
+            key == D1Controls::TeleportKey()) {
+            if (press) {
+                D1Teleport::Press();
+            }
+            return true;
+        }
     }
     if (IsOpen() && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
         open.store(false);
@@ -1393,7 +1399,8 @@ void Draw() {
             }
         }
         ImGui::SameLine(right - ButtonWidth);
-        if (ImGui::Button("Close (F10)", ImVec2(ButtonWidth, 0))) {
+        const std::string close = "Close (" + D1Controls::KeyName("hotkey_d1_panel") + ")";
+        if (ImGui::Button(close.c_str(), ImVec2(ButtonWidth, 0))) {
             visible = false;
         }
     }

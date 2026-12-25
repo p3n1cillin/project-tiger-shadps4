@@ -17,6 +17,7 @@
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "common/types.h"
+#include "core/d1_controls.h"
 #include "core/d1_memory.h"
 #include "core/d1_playtrace.h"
 #include "core/d1_teleport.h"
@@ -400,7 +401,7 @@ void DrawTab() {
         Press();
     }
     ImGui::Unindent(190.0f);
-    ImGui::TextDisabled("Hotkey: F1 (F7 stays the emulator's mouse toggle)");
+    ImGui::TextDisabled("Hotkey: %s", D1Controls::KeyName("hotkey_d1_teleport").c_str());
     std::string shown_status;
     {
         std::lock_guard lock{status_mutex};

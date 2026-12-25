@@ -1130,6 +1130,7 @@ if (ARCHITECTURE STREQUAL "x86_64")
              src/core/d1_controls.cpp
              src/core/d1_controls.h
              src/core/d1_controls_rewrite.h
+             src/core/d1_hotkeys.h
              src/core/d1_notice.cpp
              src/core/d1_notice.h
              src/core/d1_playtrace.cpp

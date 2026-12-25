@@ -1,0 +1,122 @@
+// SPDX-FileCopyrightText: Copyright 2026 D1 Reimagined contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <array>
+#include <cctype>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// D1: the hotkey_* lines of global.ini and of the game's input config (which wins), for the keys
+// the emulator reads itself (panel, teleport) and for the F10 panel's Shortcuts rows and texts.
+namespace Core::D1Hotkeys {
+
+struct Shortcut {
+    const char* name;
+    const char* label;
+    const char* fallback; ///< the value when neither file has the line
+};
+
+// The rows of the panel's Shortcuts group.
+inline constexpr std::array Shortcuts{
+    Shortcut{"hotkey_d1_teleport", "Teleport forward", "f1"},
+    Shortcut{"hotkey_d1_panel", "Open or close this panel", "f10"},
+    Shortcut{"hotkey_fullscreen", "Full screen", "f11"},
+    Shortcut{"hotkey_capture_frame", "Screenshot", "f12"},
+    Shortcut{"hotkey_toggle_mouse_to_joystick", "Free the mouse", "f7"},
+    Shortcut{"hotkey_reload_inputs", "Reload keys", "f8"},
+};
+inline constexpr std::string_view Teleport = Shortcuts[0].name;
+inline constexpr std::string_view Panel = Shortcuts[1].name;
+
+/// Hotkey name to value, whitespace and comments stripped.
+using Lines = std::map<std::string, std::string, std::less<>>;
+
+/// One name per output: upstream still reads the old name of the capture hotkey.
+inline std::string Canonical(std::string_view name) {
+    return std::string(name == "hotkey_renderdoc_capture" ? "hotkey_capture_frame" : name);
+}
+
+inline std::string ValueIn(const Lines& lines, std::string_view name) {
+    if (const auto it = lines.find(name); it != lines.end()) {
+        return it->second;
+    }
+    for (const auto& shortcut : Shortcuts) {
+        if (name == shortcut.name) {
+            return shortcut.fallback;
+        }
+    }
+    return "unmapped";
+}
+
+/// The panel always has a key: F10 when the line names none.
+template <typename IsKey>
+std::string PanelToken(const Lines& lines, IsKey&& is_key) {
+    const std::string value = ValueIn(lines, Panel);
+    return is_key(value) ? value : "f10";
+}
+
+/// F1 when the line names no key; "unmapped" leaves teleport without one.
+template <typename IsKey>
+std::string TeleportToken(const Lines& lines, IsKey&& is_key) {
+    const std::string value = ValueIn(lines, Teleport);
+    return value == "unmapped" || is_key(value) ? value : "f1";
+}
+
+/// The hotkeys that have exactly this key.
+inline std::vector<std::string> Holders(const Lines& lines, std::string_view token) {
+    Lines all = lines;
+    for (const auto& shortcut : Shortcuts) {
+        all.try_emplace(shortcut.name, shortcut.fallback);
+    }
+    std::vector<std::string> names;
+    for (const auto& [name, value] : all) {
+        if (value == token) {
+            names.push_back(name);
+        }
+    }
+    return names;
+}
+
+/// Rewrites every line of this hotkey in a config file's lines, or appends one.
+inline void SetLine(std::vector<std::string>& file, std::string_view name, std::string_view value) {
+    const std::string line = std::string(name) + " = " + std::string(value);
+    bool found = false;
+    for (auto& raw : file) {
+        std::string text;
+        for (const char c : raw.substr(0, raw.find('#'))) {
+            if (!std::isspace(static_cast<unsigned char>(c))) {
+                text += c;
+            }
+        }
+        const size_t eq = text.find('=');
+        if (eq != std::string::npos && Canonical(text.substr(0, eq)) == name) {
+            raw = line;
+            found = true;
+        }
+    }
+    if (!found) {
+        file.push_back(line);
+    }
+}
+
+// The lines in force, replaced at every parse of the input configs (event thread) and read by the
+// panel (render thread).
+inline std::mutex lines_mutex;
+inline Lines lines_in_force;
+
+inline void Set(Lines lines) {
+    std::lock_guard lock{lines_mutex};
+    lines_in_force = std::move(lines);
+}
+
+inline Lines Get() {
+    std::lock_guard lock{lines_mutex};
+    return lines_in_force;
+}
+
+} // namespace Core::D1Hotkeys

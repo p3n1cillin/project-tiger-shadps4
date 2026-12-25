@@ -20,6 +20,8 @@
 #include "common/logging/log.h"
 #include "core/d1_controls.h"
 #include "core/d1_controls_rewrite.h"
+#include "core/d1_hotkeys.h"
+#include "core/d1_teleport.h"
 #include "input/d1_pc_layout.h"
 #include "input/input_handler.h"
 
@@ -39,7 +41,7 @@ std::filesystem::path config_path;
 std::vector<std::string> other_lines; ///< every line the page does not edit, kept as written
 size_t insert_at = 0;                 ///< where the keyboard block goes among them
 std::array<std::vector<std::string>, Actions.size()> keys;
-int capture_action = -1;      ///< the action waiting for a key
+int capture_action = -1;      ///< the row waiting for a key (from Actions.size(): a shortcut)
 int capture_slot = -1;        ///< the key it replaces (-1: adds one)
 bool dirty = false;           ///< edits to write and apply on the event thread
 bool restore = false;         ///< write the built-in PC layout on the event thread
@@ -53,6 +55,31 @@ std::string GameSerial() {
 
 bool IsKeyToken(const std::string& token) {
     return token != "unmapped" && Input::string_to_keyboard_key_map.contains(token);
+}
+
+bool IsKeyboardToken(const std::string& token) {
+    return IsKeyToken(token) && token != "escape" && token.find("button") == std::string::npos &&
+           !token.starts_with("mousewheel");
+}
+
+SDL_Keycode CodeOf(const std::string& token) {
+    return IsKeyboardToken(token) ? Input::string_to_keyboard_key_map.at(token) : SDLK_UNKNOWN;
+}
+
+bool IsPanelShortcut(int action) {
+    return action >= static_cast<int>(Actions.size()) &&
+           D1Hotkeys::Shortcuts[action - Actions.size()].name == D1Hotkeys::Panel;
+}
+
+/// The value the panel shows and moves: its own two keys with their fallbacks applied.
+std::string InForce(const D1Hotkeys::Lines& lines, std::string_view name) {
+    if (name == D1Hotkeys::Panel) {
+        return D1Hotkeys::PanelToken(lines, IsKeyboardToken);
+    }
+    if (name == D1Hotkeys::Teleport) {
+        return D1Hotkeys::TeleportToken(lines, IsKeyboardToken);
+    }
+    return D1Hotkeys::ValueIn(lines, name);
 }
 
 /// The ini name of an SDL key (the first of its aliases), empty if the config has none.
@@ -111,6 +138,22 @@ std::string Pretty(const std::string& token) {
     }
     std::string out = token;
     out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    return out;
+}
+
+/// An ini value ("lalt,f12") as shown on screen.
+std::string PrettyKeys(const std::string& value) {
+    if (value.empty() || value == "unmapped") {
+        return "Not set";
+    }
+    std::string out;
+    for (size_t start = 0; start < value.size();) {
+        const size_t end = std::min(value.find(',', start), value.size());
+        if (end > start) {
+            out += (out.empty() ? "" : " + ") + Pretty(value.substr(start, end - start));
+        }
+        start = end + 1;
+    }
     return out;
 }
 
@@ -208,6 +251,24 @@ void Apply() {
     LOG_INFO(Input, "D1 Controls: bindings saved to {} and reloaded", config_path.string());
 }
 
+/// Binding a key moves it: the shortcuts that had it are unmapped.
+void TakeFromShortcuts(const std::string& token, std::string_view keep) {
+    const auto lines = D1Hotkeys::Get();
+    for (const auto& name : D1Hotkeys::Holders(lines, token)) {
+        // With teleport off its key is the game's (an action row), and it keeps it for later.
+        if (name == keep || InForce(lines, name) != token ||
+            (name == D1Hotkeys::Teleport && keep.empty() && !D1Teleport::Enabled())) {
+            continue;
+        }
+        D1Hotkeys::SetLine(other_lines, name, "unmapped");
+        for (const auto& shortcut : D1Hotkeys::Shortcuts) {
+            if (name == shortcut.name) {
+                notice = fmt::format("{} was moved from {}.", Pretty(token), shortcut.label);
+            }
+        }
+    }
+}
+
 void Bind(const std::string& token) {
     const size_t action = static_cast<size_t>(capture_action);
     for (size_t a = 0; a < Actions.size(); ++a) {
@@ -227,11 +288,18 @@ void Bind(const std::string& token) {
         }
         notice = fmt::format("{} was moved from {}.", Pretty(token), Actions[a].label);
     }
-    auto& list = keys[action];
-    if (capture_slot >= 0 && capture_slot < static_cast<int>(list.size())) {
-        list[capture_slot] = token;
-    } else if (std::find(list.begin(), list.end(), token) == list.end()) {
-        list.push_back(token);
+    if (action >= Actions.size()) {
+        const char* name = D1Hotkeys::Shortcuts[action - Actions.size()].name;
+        TakeFromShortcuts(token, name);
+        D1Hotkeys::SetLine(other_lines, name, token);
+    } else {
+        TakeFromShortcuts(token, {});
+        auto& list = keys[action];
+        if (capture_slot >= 0 && capture_slot < static_cast<int>(list.size())) {
+            list[capture_slot] = token;
+        } else if (std::find(list.begin(), list.end(), token) == list.end()) {
+            list.push_back(token);
+        }
     }
     dirty = true;
     capture_action = capture_slot = -1;
@@ -243,7 +311,70 @@ bool JustCaptured() {
     return std::chrono::steady_clock::now() - capture_end < std::chrono::milliseconds(300);
 }
 
+/// The Shortcuts group of the table: one key per row, rebound like an action's.
+void DrawShortcuts(const ImVec4& gold) {
+    ImGui::TableNextRow(ImGuiTableRowFlags_None, 30.0f);
+    ImGui::TableSetColumnIndex(0);
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::TextColored(gold, "Shortcuts");
+    const auto lines = D1Hotkeys::Get();
+    for (size_t i = 0; i < D1Hotkeys::Shortcuts.size(); ++i) {
+        const auto& shortcut = D1Hotkeys::Shortcuts[i];
+        if (shortcut.name == D1Hotkeys::Teleport && !D1Teleport::Enabled()) {
+            continue;
+        }
+        const int action = static_cast<int>(Actions.size() + i);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::PushID(action);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(shortcut.label);
+        ImGui::TableSetColumnIndex(1);
+        const bool waiting = capture_action == action;
+        if (waiting) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.93f, 0.74f, 0.33f, 0.70f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.07f, 1.0f));
+        }
+        const std::string name =
+            waiting ? "Press a key..." : PrettyKeys(InForce(lines, shortcut.name));
+        if (ImGui::Button(
+                name.c_str(),
+                ImVec2(std::max(54.0f, ImGui::CalcTextSize(name.c_str()).x + 20.0f), 0)) &&
+            !JustCaptured()) {
+            capture_action = action;
+            capture_slot = -1;
+            notice.clear();
+        }
+        if (waiting) {
+            ImGui::PopStyleColor(2);
+        }
+        const bool removable = !IsPanelShortcut(action);
+        if (removable && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+            D1Hotkeys::SetLine(other_lines, shortcut.name, "unmapped");
+            capture_action = capture_slot = -1;
+            dirty = true;
+        }
+        if (ImGui::IsItemHovered() && !waiting) {
+            ImGui::SetTooltip(removable ? "Click to change, right-click to remove"
+                                        : "Click to change");
+        }
+        ImGui::PopID();
+    }
+}
+
 } // namespace
+
+SDL_Keycode PanelKey() {
+    return CodeOf(D1Hotkeys::PanelToken(D1Hotkeys::Get(), IsKeyboardToken));
+}
+
+SDL_Keycode TeleportKey() {
+    return CodeOf(D1Hotkeys::TeleportToken(D1Hotkeys::Get(), IsKeyboardToken));
+}
+
+std::string KeyName(const char* hotkey) {
+    return PrettyKeys(InForce(D1Hotkeys::Get(), hotkey));
+}
 
 void Draw() {
     std::lock_guard lock{state_mutex};
@@ -325,6 +456,7 @@ void Draw() {
             }
             ImGui::PopID();
         }
+        DrawShortcuts(Gold);
         // The mouse buttons belong to the D1 mouse layer (not rebindable here).
         static constexpr std::array<std::array<const char*, 2>, 5> Mouse{{
             {"Fire / confirm", "Left mouse"},
@@ -394,12 +526,12 @@ bool ProcessEvent(const SDL_Event& event, bool panel_open) {
             capture_end = std::chrono::steady_clock::now();
             return true;
         }
-        if (event.key.key == SDLK_F10) {
+        if (event.key.key == PanelKey() && !IsPanelShortcut(capture_action)) {
             capture_action = capture_slot = -1;
             return false; // closes the panel
         }
         const std::string token = TokenOf(event.key.key);
-        if (token.empty() || token == "f8" || token == "f10" || token == "escape") {
+        if (token.empty()) {
             notice = "That key cannot be bound.";
             return true;
         }
@@ -411,6 +543,10 @@ bool ProcessEvent(const SDL_Event& event, bool panel_open) {
         return true;
     case SDL_EVENT_MOUSE_WHEEL:
         if (event.wheel.y != 0.0f) {
+            if (capture_action >= static_cast<int>(Actions.size())) {
+                notice = "That key cannot be bound."; // a shortcut takes a keyboard key
+                return true;
+            }
             Bind(event.wheel.y > 0.0f ? "mousewheelup" : "mousewheeldown");
             Apply();
         }

@@ -5,6 +5,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include "core/d1_controls_rewrite.h"
+#include "core/d1_hotkeys.h"
 
 namespace Core::D1Controls {
 namespace {
@@ -75,6 +76,54 @@ TEST(D1ControlsRewriteTest, PreservesMidFileInsertionPointAndWritesAtomically) {
     EXPECT_FALSE(std::filesystem::exists(dir / "test.ini.tmp"));
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
+}
+
+bool IsKey(const std::string& token) {
+    return token == "f1" || token == "f2" || token == "f10" || token == "f11";
+}
+
+TEST(D1HotkeysTest, MissingLinesMeanTodaysKeys) {
+    const D1Hotkeys::Lines none;
+    EXPECT_EQ(D1Hotkeys::PanelToken(none, IsKey), "f10");
+    EXPECT_EQ(D1Hotkeys::TeleportToken(none, IsKey), "f1");
+    EXPECT_EQ(D1Hotkeys::ValueIn(none, "hotkey_fullscreen"), "f11");
+    EXPECT_EQ(D1Hotkeys::ValueIn(none, "hotkey_quit"), "unmapped");
+}
+
+TEST(D1HotkeysTest, PanelKeyCannotBeLost) {
+    for (const char* value : {"unmapped", "", "escape", "leftbutton", "nonsense", "lctrl,f2"}) {
+        const D1Hotkeys::Lines lines{{"hotkey_d1_panel", value}};
+        EXPECT_EQ(D1Hotkeys::PanelToken(lines, IsKey), "f10") << value;
+    }
+    EXPECT_EQ(D1Hotkeys::PanelToken({{"hotkey_d1_panel", "f2"}}, IsKey), "f2");
+    EXPECT_EQ(D1Hotkeys::TeleportToken({{"hotkey_d1_teleport", "unmapped"}}, IsKey), "unmapped");
+    EXPECT_EQ(D1Hotkeys::TeleportToken({{"hotkey_d1_teleport", "nonsense"}}, IsKey), "f1");
+}
+
+TEST(D1HotkeysTest, HoldersIncludeKeysNoLineNames) {
+    EXPECT_EQ(D1Hotkeys::Holders({{"hotkey_show_fps", "f10"}}, "f10"),
+              (std::vector<std::string>{"hotkey_d1_panel", "hotkey_show_fps"}));
+    EXPECT_TRUE(D1Hotkeys::Holders({{"hotkey_d1_panel", "f2"}}, "f10").empty());
+}
+
+TEST(D1HotkeysTest, HotkeyLinesRoundTripThroughTheRewrite) {
+    std::array<std::vector<std::string>, ControlActions.size()> keys{};
+    keys[0] = {"w"};
+    std::vector<std::string> lines = {"# top", "hotkey_renderdoc_capture = f12  # old name"};
+    D1Hotkeys::SetLine(lines, "hotkey_capture_frame", "f2");
+    D1Hotkeys::SetLine(lines, "hotkey_d1_panel", "f11");
+    D1Hotkeys::SetLine(lines, "hotkey_d1_panel", "f1");
+
+    const std::string out = RewriteControlsBlock(lines, 1, keys, Marker);
+    EXPECT_NE(out.find("hotkey_capture_frame = f2\n"), std::string::npos);
+    EXPECT_EQ(out.find("hotkey_renderdoc_capture"), std::string::npos);
+    EXPECT_NE(out.find("hotkey_d1_panel = f1\n"), std::string::npos);
+    EXPECT_EQ(out.find("hotkey_d1_panel = f11"), std::string::npos);
+}
+
+TEST(D1HotkeysTest, AFileWithoutHotkeyLinesGainsNone) {
+    const std::array<std::vector<std::string>, ControlActions.size()> keys{};
+    EXPECT_EQ(RewriteControlsBlock({"# top"}, 1, keys, Marker).find("hotkey_"), std::string::npos);
 }
 
 } // namespace
