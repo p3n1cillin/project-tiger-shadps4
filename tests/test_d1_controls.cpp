@@ -150,5 +150,28 @@ TEST(D1HotkeysTest, AHotkeyWithoutARowIsNamed) {
     EXPECT_EQ(file, std::vector<std::string>{"hotkey_pause = unmapped"});
 }
 
+TEST(D1HotkeysTest, CrouchAndSprintDoNotBlockAHotkey) {
+    constexpr unsigned lshift = 0x0001, lctrl = 0x0040;
+    EXPECT_FALSE(D1Hotkeys::InChord(lctrl, 0));                   // crouched, F1 or F10
+    EXPECT_FALSE(D1Hotkeys::InChord(lctrl | lshift, 0));          // and sprinting
+    EXPECT_TRUE(D1Hotkeys::InChord(0x0100, 0));                   // Alt+F12 with the panel on F12
+    EXPECT_TRUE(D1Hotkeys::InChord(0x0400, 0));                   // Windows+key
+    EXPECT_FALSE(D1Hotkeys::InChord(0x0100, D1Hotkeys::AltMods)); // the hotkey is Alt
+}
+
+TEST(D1HotkeysTest, AReleaseFollowsItsPress) {
+    D1Hotkeys::TakenKeys taken;
+    EXPECT_FALSE(taken.Release('w')); // pressed in the game, a hotkey by the time it is let go
+    taken.Take('t');
+    EXPECT_TRUE(taken.Holds('t'));
+    EXPECT_TRUE(taken.Release('t'));
+    EXPECT_FALSE(taken.Release('t'));
+}
+
+TEST(D1HotkeysTest, ASharedFileNamesTheOtherUseAndWritesNothing) {
+    EXPECT_EQ(D1Hotkeys::SharedKeyNotice({}, "f11", "F11", IsKey),
+              "Full screen also has F11; change that in global.ini.");
+}
+
 } // namespace
 } // namespace Core::D1Controls

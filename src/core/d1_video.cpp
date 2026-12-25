@@ -14,7 +14,6 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
-#include <set>
 #include <string>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_misc.h>
@@ -31,6 +30,7 @@
 #include "core/cpu_patches.h"
 #include "core/d1_controls.h"
 #include "core/d1_frame_rate.h"
+#include "core/d1_hotkeys.h"
 #include "core/d1_native_mouse.h"
 #include "core/d1_notice.h"
 #include "core/d1_playtrace.h"
@@ -1120,19 +1120,14 @@ void FreeCursorWhileOpen() {
     }
     was_open = now_open;
 }
-// Ctrl, Alt or Windows held: the chord (Alt+F12, Ctrl+F10) is someone else's, unless the hotkey is
-// that modifier itself. Shift does not count: it is sprint.
-bool InChord(const SDL_KeyboardEvent& event) {
-    const SDL_Keycode key = event.key;
-    u32 mods = SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI;
-    if (key == SDLK_LCTRL || key == SDLK_RCTRL) {
-        mods &= ~u32{SDL_KMOD_CTRL};
-    } else if (key == SDLK_LALT || key == SDLK_RALT) {
-        mods &= ~u32{SDL_KMOD_ALT};
-    } else if (key == SDLK_LGUI || key == SDLK_RGUI) {
-        mods &= ~u32{SDL_KMOD_GUI};
+static_assert(D1Hotkeys::AltMods == SDL_KMOD_ALT && D1Hotkeys::GuiMods == SDL_KMOD_GUI);
+
+/// The modifier a key is itself, so a hotkey on Alt or Windows is not its own chord.
+unsigned OwnModifier(SDL_Keycode key) {
+    if (key == SDLK_LALT || key == SDLK_RALT) {
+        return D1Hotkeys::AltMods;
     }
-    return (event.mod & mods) != 0;
+    return key == SDLK_LGUI || key == SDLK_RGUI ? D1Hotkeys::GuiMods : 0;
 }
 
 // The tab that was open when the panel last closed, selected again when it next opens (this run
@@ -1266,31 +1261,29 @@ bool ProcessEvent(const SDL_Event& event) {
     if (D1Controls::ProcessEvent(event, IsOpen())) {
         return true; // D1: the key a Controls rebind waited for
     }
-    // D1: hotkey_d1_panel (F10) and hotkey_d1_teleport (F1). A press taken here keeps its repeats
-    // and release from the game and from other hotkeys; a release whose press went to the game
-    // follows it, even if a reload has since made that key a hotkey. Nothing fires while a text box
-    // has the keyboard.
-    static std::set<SDL_Keycode> taken;
-    if (event.type == SDL_EVENT_KEY_UP && taken.erase(event.key.key) != 0) {
+    // D1: hotkey_d1_panel (F10) and hotkey_d1_teleport (F1), with Ctrl or Shift held too (crouch,
+    // sprint). Nothing fires while a text box has the keyboard.
+    static D1Hotkeys::TakenKeys taken;
+    if (event.type == SDL_EVENT_KEY_UP && taken.Release(event.key.key)) {
         return true;
     }
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.repeat) {
-        if (taken.contains(event.key.key)) {
+        if (taken.Holds(event.key.key)) {
             return true;
         }
     } else if (event.type == SDL_EVENT_KEY_DOWN) {
         const SDL_Keycode key = event.key.key;
-        taken.erase(key);
-        if (!ImGui::GetIO().WantTextInput && !InChord(event.key)) {
+        taken.Release(key);
+        if (!ImGui::GetIO().WantTextInput && !D1Hotkeys::InChord(event.key.mod, OwnModifier(key))) {
             if (key == D1Controls::PanelKey()) {
                 open.store(!open.load());
                 FreeCursorWhileOpen();
-                taken.insert(key);
+                taken.Take(key);
                 return true;
             }
             if (key != SDLK_UNKNOWN && D1Teleport::Enabled() && key == D1Controls::TeleportKey()) {
                 D1Teleport::Press();
-                taken.insert(key);
+                taken.Take(key);
                 return true;
             }
         }

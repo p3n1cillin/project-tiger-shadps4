@@ -258,11 +258,11 @@ bool OwnFile() {
 
 /// Binding a key moves it: the hotkeys that had it are unmapped, and the notice names them.
 void TakeFromShortcuts(const std::string& token, std::string_view keep) {
-    if (!OwnFile()) {
-        return; // hotkey lines are only written into the game's own file
-    }
-    const std::string lost = D1Hotkeys::TakeKey(other_lines, D1Hotkeys::Get(), token, Pretty(token),
-                                                keep, IsKeyboardToken);
+    // Hotkey lines are only written into the game's own file.
+    const std::string lost = OwnFile() ? D1Hotkeys::TakeKey(other_lines, D1Hotkeys::Get(), token,
+                                                            Pretty(token), keep, IsKeyboardToken)
+                                       : D1Hotkeys::SharedKeyNotice(D1Hotkeys::Get(), token,
+                                                                    Pretty(token), IsKeyboardToken);
     if (!lost.empty()) {
         notice += (notice.empty() ? "" : " ") + lost;
     }

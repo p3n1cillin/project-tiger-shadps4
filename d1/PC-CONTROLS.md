@@ -83,10 +83,10 @@ hotkey_reload_inputs = f8
 ```
 
 Key names may be typed in any case; a line that does not parse is ignored. The panel and teleport
-keys do nothing with Ctrl, Alt or Windows held, or while a text box has the keyboard. With a shared
+keys do nothing with Alt or Windows held, or while a text box has the keyboard. With a shared
 `default.ini` (no PC layout, unified input config) the Shortcuts group is not shown.
 `hotkey_d1_panel` and `hotkey_d1_teleport` take one keyboard key (not Esc); `unmapped` removes a key.
-Every other `hotkey_*` line can stand in `d1-pc.ini` too. Ctrl+F10 (debug menu), Ctrl+Alt+F9 (frame
+Every other `hotkey_*` line can stand in `d1-pc.ini` too. Ctrl+F10 (debug menu, if the panel is not on F10), Ctrl+Alt+F9 (frame
 dump), Esc and the mouse buttons are fixed.
 
 Leave the mouse buttons and Esc out of that file: the D1 mouse layer handles them, so that they

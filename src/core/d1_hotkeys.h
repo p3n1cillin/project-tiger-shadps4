@@ -7,6 +7,7 @@
 #include <cctype>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -95,14 +96,42 @@ std::string Record(Lines& lines, std::string_view name, std::string value, Parse
     return value;
 }
 
-/// What the panel says when a hotkey's key goes to something else.
-inline std::string LostKeyNotice(std::string_view name, std::string_view key) {
+// SDL_KMOD_ALT and SDL_KMOD_GUI (checked where SDL is included).
+inline constexpr unsigned AltMods = 0x0300;
+inline constexpr unsigned GuiMods = 0x0c00;
+
+/// True if a press is someone else's chord (Alt+F12, Windows+key): the panel and teleport keys
+/// leave it. Ctrl and Shift never count, they are crouch and sprint. `own` is the pressed key's
+/// modifier.
+inline bool InChord(unsigned mods, unsigned own) {
+    return (mods & (AltMods | GuiMods) & ~own) != 0;
+}
+
+/// The keys whose press a hotkey took. Their repeats and release are taken too, and no others: a
+/// release whose press went to the game follows it, even if that key has become a hotkey since.
+struct TakenKeys {
+    std::set<unsigned> keys;
+
+    void Take(unsigned key) {
+        keys.insert(key);
+    }
+    bool Holds(unsigned key) const {
+        return keys.contains(key);
+    }
+    /// True if the release is the hotkey's. Also forgets a key on its next press.
+    bool Release(unsigned key) {
+        return keys.erase(key) != 0;
+    }
+};
+
+/// The panel's name for a hotkey.
+inline std::string LabelOf(std::string_view name) {
     if (name == Teleport) {
-        return "Teleport (Test servers) had " + std::string(key) + " and has no key now.";
+        return "Teleport (Test servers)";
     }
     for (const auto& shortcut : Shortcuts) {
         if (name == shortcut.name) {
-            return std::string(key) + " was moved from " + shortcut.label + ".";
+            return shortcut.label;
         }
     }
     // No row in the panel: "hotkey_toggle_friends" reads "Toggle friends".
@@ -113,7 +142,20 @@ inline std::string LostKeyNotice(std::string_view name, std::string_view key) {
     if (!words.empty()) {
         words[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(words[0])));
     }
-    return words + " had " + std::string(key) + ".";
+    return words;
+}
+
+/// What the panel says when a hotkey's key goes to something else.
+inline std::string LostKeyNotice(std::string_view name, std::string_view key) {
+    if (name == Teleport) {
+        return LabelOf(name) + " had " + std::string(key) + " and has no key now.";
+    }
+    for (const auto& shortcut : Shortcuts) {
+        if (name == shortcut.name) {
+            return std::string(key) + " was moved from " + shortcut.label + ".";
+        }
+    }
+    return LabelOf(name) + " had " + std::string(key) + ".";
 }
 
 /// Rewrites every line of this hotkey in a config file's lines, or appends one.
@@ -138,15 +180,33 @@ inline void SetLine(std::vector<std::string>& file, std::string_view name, std::
     }
 }
 
+/// The lines with the panel's and teleport's fallbacks applied.
+template <typename IsKey>
+Lines Effective(Lines lines, IsKey&& is_key) {
+    lines[std::string(Panel)] = PanelToken(lines, is_key);
+    lines[std::string(Teleport)] = TeleportToken(lines, is_key);
+    return lines;
+}
+
+/// For a file that takes no hotkey lines (default.ini): says which hotkeys also have this key.
+template <typename IsKey>
+std::string SharedKeyNotice(const Lines& lines, std::string_view token, std::string_view shown,
+                            IsKey&& is_key) {
+    std::string notice;
+    for (const auto& name : Holders(Effective(lines, is_key), token)) {
+        notice += (notice.empty() ? "" : " ") + LabelOf(name) + " also has " + std::string(shown) +
+                  "; change that in global.ini.";
+    }
+    return notice;
+}
+
 /// Unmaps, in a config file's lines, every hotkey but `keep` that has this key, and says which.
 /// `shown` is the key's name on screen.
 template <typename IsKey>
-std::string TakeKey(std::vector<std::string>& file, Lines lines, std::string_view token,
+std::string TakeKey(std::vector<std::string>& file, const Lines& lines, std::string_view token,
                     std::string_view shown, std::string_view keep, IsKey&& is_key) {
-    lines[std::string(Panel)] = PanelToken(lines, is_key);
-    lines[std::string(Teleport)] = TeleportToken(lines, is_key);
     std::string notice;
-    for (const auto& name : Holders(lines, token)) {
+    for (const auto& name : Holders(Effective(lines, is_key), token)) {
         if (name != keep) {
             SetLine(file, name, "unmapped");
             notice += (notice.empty() ? "" : " ") + LostKeyNotice(name, shown);

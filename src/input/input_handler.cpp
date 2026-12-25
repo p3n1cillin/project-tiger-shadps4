@@ -483,13 +483,13 @@ void ParseInputConfig(const std::string game_id = "") {
         std::size_t comma_pos = input_string.find(',');
 
         // D1: noted for the F10 panel and its own two keys, which D1Video reads from the events
-        if (output_string.starts_with("hotkey_")) {
+        if (d1_game && output_string.starts_with("hotkey_")) {
             input_string = Core::D1Hotkeys::Record(
                 d1_hotkey_lines, output_string, input_string,
                 [](std::string value) { return !GetBindingFromString(value).IsEmpty(); });
-            if (output_string.starts_with("hotkey_d1_")) {
-                return;
-            }
+        }
+        if (output_string.starts_with("hotkey_d1_")) {
+            return;
         }
 
         // todo make override_controller_color and analog_deadzone be controller specific
