@@ -121,5 +121,11 @@ int main() {
     // a 1.5 s clip: the division by the rate gives the elapsed time modulo its duration
     assert(std::fabs(std::remainder(
                d1clock_clip(&g, &clk, 45, 30) / 30 - d1clock_at(&g, g.n, clk.tick), 1.5)) < 0.001);
+    // at 30 with no change it is the game's own remainder
+    clk.rate = 30;
+    d1clock_restart(&g);
+    for (clk.tick = 0; clk.tick < 20000; clk.tick++) {
+        assert(d1clock_clip(&g, &clk, 2, 30) == static_cast<float>(clk.tick % 2));
+    }
     std::puts("d1_clock: PASS");
 }

@@ -293,7 +293,7 @@ static inline int32_t d1clock_trigger(const D1Clock* c, int32_t own, int32_t fro
 static inline float d1clock_clip(const D1Clock* c, const volatile void* clk, int32_t frames,
                                  float rate) {
     const uint32_t ticks_a_second = *(const volatile uint32_t*)((const volatile char*)clk + 0x04);
-    double sec = 0;
+    double at = 0; // in thirtieths; one division, so a whole number of them stays whole
     uint32_t s;
     if (frames <= 0 || !ticks_a_second) {
         return 0;
@@ -302,7 +302,7 @@ static inline float d1clock_clip(const D1Clock* c, const volatile void* clk, int
         s = d1clock_read_begin(c);
         uint32_t n = c->n <= D1_CLOCK_SEGS ? c->n : 0;
         const int32_t t = d1clock_tick(clk);
-        sec = n ? d1clock_at(c, n, t) : (double)t / ticks_a_second;
+        at = n ? d1clock_at(c, n, t) * 30 : (double)t * 30 / ticks_a_second;
     } while (d1clock_read_retry(c, s));
-    return (float)(fmod(sec * 30, frames) / 30 * rate);
+    return (float)(fmod(at, frames) / 30 * rate);
 }
