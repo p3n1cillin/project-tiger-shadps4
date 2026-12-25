@@ -484,7 +484,9 @@ void ParseInputConfig(const std::string game_id = "") {
 
         // D1: noted for the F10 panel and its own two keys, which D1Video reads from the events
         if (output_string.starts_with("hotkey_")) {
-            d1_hotkey_lines[Core::D1Hotkeys::Canonical(output_string)] = input_string;
+            input_string = Core::D1Hotkeys::Record(
+                d1_hotkey_lines, output_string, input_string,
+                [](std::string value) { return !GetBindingFromString(value).IsEmpty(); });
             if (output_string.starts_with("hotkey_d1_")) {
                 return;
             }

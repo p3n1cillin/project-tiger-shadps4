@@ -251,26 +251,26 @@ void Apply() {
     LOG_INFO(Input, "D1 Controls: bindings saved to {} and reloaded", config_path.string());
 }
 
-/// Binding a key moves it: the shortcuts that had it are unmapped.
+/// The active file is this game's own, not default.ini, which every game shares.
+bool OwnFile() {
+    return config_path.filename() != "default.ini";
+}
+
+/// Binding a key moves it: the hotkeys that had it are unmapped, and the notice names them.
 void TakeFromShortcuts(const std::string& token, std::string_view keep) {
-    const auto lines = D1Hotkeys::Get();
-    for (const auto& name : D1Hotkeys::Holders(lines, token)) {
-        // With teleport off its key is the game's (an action row), and it keeps it for later.
-        if (name == keep || InForce(lines, name) != token ||
-            (name == D1Hotkeys::Teleport && keep.empty() && !D1Teleport::Enabled())) {
-            continue;
-        }
-        D1Hotkeys::SetLine(other_lines, name, "unmapped");
-        for (const auto& shortcut : D1Hotkeys::Shortcuts) {
-            if (name == shortcut.name) {
-                notice = fmt::format("{} was moved from {}.", Pretty(token), shortcut.label);
-            }
-        }
+    if (!OwnFile()) {
+        return; // hotkey lines are only written into the game's own file
+    }
+    const std::string lost = D1Hotkeys::TakeKey(other_lines, D1Hotkeys::Get(), token, Pretty(token),
+                                                keep, IsKeyboardToken);
+    if (!lost.empty()) {
+        notice += (notice.empty() ? "" : " ") + lost;
     }
 }
 
 void Bind(const std::string& token) {
     const size_t action = static_cast<size_t>(capture_action);
+    notice.clear();
     for (size_t a = 0; a < Actions.size(); ++a) {
         auto& list = keys[a];
         const auto it = std::find(list.begin(), list.end(), token);
@@ -317,6 +317,12 @@ void DrawShortcuts(const ImVec4& gold) {
     ImGui::TableSetColumnIndex(0);
     ImGui::Dummy(ImVec2(0, 4));
     ImGui::TextColored(gold, "Shortcuts");
+    if (!OwnFile()) {
+        ImGui::TableSetColumnIndex(1);
+        ImGui::Dummy(ImVec2(0, 4));
+        ImGui::TextDisabled("Set in global.ini: every game shares default.ini.");
+        return;
+    }
     const auto lines = D1Hotkeys::Get();
     for (size_t i = 0; i < D1Hotkeys::Shortcuts.size(); ++i) {
         const auto& shortcut = D1Hotkeys::Shortcuts[i];
@@ -383,7 +389,11 @@ void Draw() {
     }
     constexpr ImVec4 Gold{0.93f, 0.74f, 0.33f, 1.0f};
     ImGui::TextDisabled("Click a key and press the new one. Esc cancels, right-click removes.");
-    const float bottom = ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing();
+    // room for a notice that wraps
+    const float bottom = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y +
+                         ImGui::CalcTextSize(notice.empty() ? " " : notice.c_str(), nullptr, false,
+                                             ImGui::GetContentRegionAvail().x)
+                             .y;
     constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
                                       ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX;
     if (ImGui::BeginTable("binds", 2, flags, ImVec2(0, -bottom))) {
@@ -481,7 +491,9 @@ void Draw() {
         ImGui::EndTable();
     }
     if (!notice.empty()) {
+        ImGui::PushTextWrapPos();
         ImGui::TextColored(Gold, "%s", notice.c_str());
+        ImGui::PopTextWrapPos();
     } else {
         ImGui::TextDisabled("Saved to %s", config_path.filename().string().c_str());
     }
@@ -539,8 +551,6 @@ bool ProcessEvent(const SDL_Event& event, bool panel_open) {
         Apply();
         return true;
     }
-    case SDL_EVENT_KEY_UP:
-        return true;
     case SDL_EVENT_MOUSE_WHEEL:
         if (event.wheel.y != 0.0f) {
             if (capture_action >= static_cast<int>(Actions.size())) {

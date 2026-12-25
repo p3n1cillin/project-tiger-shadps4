@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <set>
 #include <string>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_misc.h>
@@ -1119,6 +1120,21 @@ void FreeCursorWhileOpen() {
     }
     was_open = now_open;
 }
+// Ctrl, Alt or Windows held: the chord (Alt+F12, Ctrl+F10) is someone else's, unless the hotkey is
+// that modifier itself. Shift does not count: it is sprint.
+bool InChord(const SDL_KeyboardEvent& event) {
+    const SDL_Keycode key = event.key;
+    u32 mods = SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI;
+    if (key == SDLK_LCTRL || key == SDLK_RCTRL) {
+        mods &= ~u32{SDL_KMOD_CTRL};
+    } else if (key == SDLK_LALT || key == SDLK_RALT) {
+        mods &= ~u32{SDL_KMOD_ALT};
+    } else if (key == SDLK_LGUI || key == SDLK_RGUI) {
+        mods &= ~u32{SDL_KMOD_GUI};
+    }
+    return (event.mod & mods) != 0;
+}
+
 // The tab that was open when the panel last closed, selected again when it next opens (this run
 // only; it is not saved).
 const char* last_tab = "Video";
@@ -1195,7 +1211,8 @@ void Install() {
     D1FrameRate::SetRate(selected_rate);
     ApplyFov();
     enabled.store(true);
-    LOG_INFO(Lib_VideoOut, "D1 Video: F10 opens the settings panel");
+    LOG_INFO(Lib_VideoOut, "D1 Video: {} opens the settings panel",
+             D1Controls::KeyName("hotkey_d1_panel"));
 }
 
 bool IsOpen() {
@@ -1249,26 +1266,33 @@ bool ProcessEvent(const SDL_Event& event) {
     if (D1Controls::ProcessEvent(event, IsOpen())) {
         return true; // D1: the key a Controls rebind waited for
     }
-    // D1: hotkey_d1_panel (F10) and hotkey_d1_teleport (F1). Every edge is consumed, so neither the
-    // game nor another hotkey on the same key acts as well. A character typed in a text box is left
-    // to the box.
-    if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
-        const SDL_Keycode key = event.key.key;
-        const bool press = event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat;
-        const bool typing = key >= SDLK_SPACE && key < SDLK_DELETE && ImGui::GetIO().WantTextInput;
-        if (!typing && key == D1Controls::PanelKey()) {
-            if (press) {
-                open.store(!open.load());
-                FreeCursorWhileOpen();
-            }
+    // D1: hotkey_d1_panel (F10) and hotkey_d1_teleport (F1). A press taken here keeps its repeats
+    // and release from the game and from other hotkeys; a release whose press went to the game
+    // follows it, even if a reload has since made that key a hotkey. Nothing fires while a text box
+    // has the keyboard.
+    static std::set<SDL_Keycode> taken;
+    if (event.type == SDL_EVENT_KEY_UP && taken.erase(event.key.key) != 0) {
+        return true;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.repeat) {
+        if (taken.contains(event.key.key)) {
             return true;
         }
-        if (!typing && key != SDLK_UNKNOWN && D1Teleport::Enabled() &&
-            key == D1Controls::TeleportKey()) {
-            if (press) {
-                D1Teleport::Press();
+    } else if (event.type == SDL_EVENT_KEY_DOWN) {
+        const SDL_Keycode key = event.key.key;
+        taken.erase(key);
+        if (!ImGui::GetIO().WantTextInput && !InChord(event.key)) {
+            if (key == D1Controls::PanelKey()) {
+                open.store(!open.load());
+                FreeCursorWhileOpen();
+                taken.insert(key);
+                return true;
             }
-            return true;
+            if (key != SDLK_UNKNOWN && D1Teleport::Enabled() && key == D1Controls::TeleportKey()) {
+                D1Teleport::Press();
+                taken.insert(key);
+                return true;
+            }
         }
     }
     if (IsOpen() && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {

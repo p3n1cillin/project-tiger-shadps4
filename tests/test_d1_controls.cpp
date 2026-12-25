@@ -126,5 +126,29 @@ TEST(D1HotkeysTest, AFileWithoutHotkeyLinesGainsNone) {
     EXPECT_EQ(RewriteControlsBlock({"# top"}, 1, keys, Marker).find("hotkey_"), std::string::npos);
 }
 
+TEST(D1HotkeysTest, OnlyAValueThatParsesIsNoted) {
+    const auto parses = [](const std::string& value) { return IsKey(value); };
+    D1Hotkeys::Lines lines{{"hotkey_fullscreen", "f11"}};
+    D1Hotkeys::Record(lines, "hotkey_fullscreen", "", parses);
+    D1Hotkeys::Record(lines, "hotkey_fullscreen", "nonsense", parses);
+    EXPECT_EQ(D1Hotkeys::ValueIn(lines, "hotkey_fullscreen"), "f11");
+    EXPECT_EQ(D1Hotkeys::Record(lines, "hotkey_fullscreen", "F2", parses), "f2");
+    EXPECT_EQ(D1Hotkeys::ValueIn(lines, "hotkey_fullscreen"), "f2");
+}
+
+TEST(D1HotkeysTest, TeleportLosingItsKeyIsSaid) {
+    std::vector<std::string> file;
+    EXPECT_EQ(D1Hotkeys::TakeKey(file, {}, "f1", "F1", {}, IsKey),
+              "Teleport (Test servers) had F1 and has no key now.");
+    EXPECT_EQ(file, std::vector<std::string>{"hotkey_d1_teleport = unmapped"});
+}
+
+TEST(D1HotkeysTest, AHotkeyWithoutARowIsNamed) {
+    std::vector<std::string> file;
+    EXPECT_EQ(D1Hotkeys::TakeKey(file, {{"hotkey_pause", "f9"}}, "f9", "F9", {}, IsKey),
+              "Pause had F9.");
+    EXPECT_EQ(file, std::vector<std::string>{"hotkey_pause = unmapped"});
+}
+
 } // namespace
 } // namespace Core::D1Controls

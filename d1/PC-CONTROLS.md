@@ -82,6 +82,9 @@ hotkey_toggle_mouse_to_joystick = f7   # free the mouse
 hotkey_reload_inputs = f8
 ```
 
+Key names may be typed in any case; a line that does not parse is ignored. The panel and teleport
+keys do nothing with Ctrl, Alt or Windows held, or while a text box has the keyboard. With a shared
+`default.ini` (no PC layout, unified input config) the Shortcuts group is not shown.
 `hotkey_d1_panel` and `hotkey_d1_teleport` take one keyboard key (not Esc); `unmapped` removes a key.
 Every other `hotkey_*` line can stand in `d1-pc.ini` too. Ctrl+F10 (debug menu), Ctrl+Alt+F9 (frame
 dump), Esc and the mouse buttons are fixed.

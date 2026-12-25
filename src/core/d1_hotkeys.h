@@ -82,6 +82,40 @@ inline std::vector<std::string> Holders(const Lines& lines, std::string_view tok
     return names;
 }
 
+/// Notes a hotkey line, its key names in any case. A value that does not parse is not noted, so
+/// what was there (global.ini's line, or the default) still stands, as it does for the bindings.
+template <typename Parses>
+std::string Record(Lines& lines, std::string_view name, std::string value, Parses&& parses) {
+    for (char& c : value) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (parses(value)) {
+        lines[Canonical(name)] = value;
+    }
+    return value;
+}
+
+/// What the panel says when a hotkey's key goes to something else.
+inline std::string LostKeyNotice(std::string_view name, std::string_view key) {
+    if (name == Teleport) {
+        return "Teleport (Test servers) had " + std::string(key) + " and has no key now.";
+    }
+    for (const auto& shortcut : Shortcuts) {
+        if (name == shortcut.name) {
+            return std::string(key) + " was moved from " + shortcut.label + ".";
+        }
+    }
+    // No row in the panel: "hotkey_toggle_friends" reads "Toggle friends".
+    std::string words(name.substr(name.starts_with("hotkey_") ? 7 : 0));
+    for (char& c : words) {
+        c = c == '_' ? ' ' : c;
+    }
+    if (!words.empty()) {
+        words[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(words[0])));
+    }
+    return words + " had " + std::string(key) + ".";
+}
+
 /// Rewrites every line of this hotkey in a config file's lines, or appends one.
 inline void SetLine(std::vector<std::string>& file, std::string_view name, std::string_view value) {
     const std::string line = std::string(name) + " = " + std::string(value);
@@ -102,6 +136,23 @@ inline void SetLine(std::vector<std::string>& file, std::string_view name, std::
     if (!found) {
         file.push_back(line);
     }
+}
+
+/// Unmaps, in a config file's lines, every hotkey but `keep` that has this key, and says which.
+/// `shown` is the key's name on screen.
+template <typename IsKey>
+std::string TakeKey(std::vector<std::string>& file, Lines lines, std::string_view token,
+                    std::string_view shown, std::string_view keep, IsKey&& is_key) {
+    lines[std::string(Panel)] = PanelToken(lines, is_key);
+    lines[std::string(Teleport)] = TeleportToken(lines, is_key);
+    std::string notice;
+    for (const auto& name : Holders(lines, token)) {
+        if (name != keep) {
+            SetLine(file, name, "unmapped");
+            notice += (notice.empty() ? "" : " ") + LostKeyNotice(name, shown);
+        }
+    }
+    return notice;
 }
 
 // The lines in force, replaced at every parse of the input configs (event thread) and read by the
