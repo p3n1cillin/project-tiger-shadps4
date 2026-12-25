@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 D1 Reimagined contributors
+// SPDX-FileCopyrightText: Copyright 2026 Project Tiger contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // D1: the play trace (d1-playtrace v1, d1/PLAYTRACE.md). D1_PLAYTRACE=<path> records the pad,

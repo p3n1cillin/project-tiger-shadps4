@@ -19,7 +19,7 @@ enum class RPCStatus {
     Playing,
 };
 
-// D1_DISCORD=1 turns the Destiny 1 Reimagined presence on, even with enableDiscordRPC off.
+// D1_DISCORD=1 turns the Project Tiger presence on, even with enableDiscordRPC off.
 bool IsD1Enabled();
 
 // What D1_DISCORD_STATUS_FILE can set. Every field is optional; an empty string or 0 means unset.

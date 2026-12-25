@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 d1reimagined contributors
+// SPDX-FileCopyrightText: Copyright 2026 Project Tiger contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // D1: PC display options, all off unless their D1_* variable is set (d1/README.md, "PC display

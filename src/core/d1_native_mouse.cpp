@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 d1reimagined contributors
+// SPDX-FileCopyrightText: Copyright 2026 Project Tiger contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // D1 (CUSA00219, executable 56578): the engine's own keyboard/mouse layer, fed from the host.

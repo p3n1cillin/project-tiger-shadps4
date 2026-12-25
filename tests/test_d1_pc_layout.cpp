@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 D1 Reimagined contributors
+// SPDX-FileCopyrightText: Copyright 2026 Project Tiger contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Every binding in the D1 PC layout names an output and inputs the input parser knows, and no key
 // is bound to two actions except the deliberate super chord (F: L1 + R1). The numpad keeps the
