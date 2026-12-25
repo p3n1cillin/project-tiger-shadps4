@@ -1098,9 +1098,16 @@ void PS4_SYSV_ABI PeriodicTrigger(D1DetourRegisters* regs, u64 site) {
         return;
     }
     const double period = site == D1_CLOCK_EVERY_SITE   ? Read<float>(regs->r12 + 0x3B0)
-                          : site == D1_CLOCK_EMIT_LOCAL ? Read<float>(regs->rbp - 0xE0) * dt
+                          : site == D1_CLOCK_EMIT_LOCAL ? Read<float>(regs->r12 + regs->r13 + 0x60)
                                                         : *SavedXmm(regs, 0) * dt;
     regs->rax = static_cast<u32>(d1clock_trigger(&g_clock, own, 0, own, period, 0));
+}
+
+void PS4_SYSV_ABI ClipPhase(D1DetourRegisters* regs, u64) {
+    if (const auto* clock = reinterpret_cast<const void*>(EngineClock()); clock != nullptr) {
+        SavedXmm(regs, 1)[0] =
+            d1clock_clip(&g_clock, clock, Read<s32>(regs->rbp - 0x3C), SavedXmm(regs, 0)[0]);
+    }
 }
 
 // The target of the call or jmp rel32 at an eboot address, or 0.
@@ -1139,7 +1146,8 @@ void InstallClockContinuity() {
         same(D1_CLOCK_TRIGGER_SITE, k_d1clock_trigger_code, sizeof(k_d1clock_trigger_code)) &&
         same(D1_CLOCK_EMIT_LOCAL, k_d1clock_emit_local_code, sizeof(k_d1clock_emit_local_code)) &&
         same(D1_CLOCK_EVERY_SITE, k_d1clock_every_code, sizeof(k_d1clock_every_code)) &&
-        same(D1_CLOCK_STAGGER_SITE, k_d1clock_emit_code, sizeof(k_d1clock_emit_code));
+        same(D1_CLOCK_STAGGER_SITE, k_d1clock_emit_code, sizeof(k_d1clock_emit_code)) &&
+        same(D1_CLOCK_CLIP_SITE, k_d1clock_clip_code, sizeof(k_d1clock_clip_code));
     for (const u32 site : k_d1clock_emit) {
         ok = ok && same(site, k_d1clock_emit_code, sizeof(k_d1clock_emit_code));
     }
@@ -1165,7 +1173,8 @@ void InstallClockContinuity() {
          InstallD1Detour(D1_CLOCK_TRIGGER_SITE, k_d1clock_trigger_code, PeriodicTrigger) &&
          InstallD1Detour(D1_CLOCK_EMIT_LOCAL, k_d1clock_emit_local_code, PeriodicTrigger) &&
          InstallD1Detour(D1_CLOCK_EVERY_SITE, k_d1clock_every_code, PeriodicTrigger) &&
-         InstallD1Detour(D1_CLOCK_STAGGER_SITE, k_d1clock_emit_code, PeriodicTrigger);
+         InstallD1Detour(D1_CLOCK_STAGGER_SITE, k_d1clock_emit_code, PeriodicTrigger) &&
+         InstallD1Detour(D1_CLOCK_CLIP_SITE, k_d1clock_clip_code, ClipPhase);
     for (const u32 site : k_d1clock_emit) {
         ok = ok && InstallD1Detour(site, k_d1clock_emit_code, PeriodicTrigger);
     }

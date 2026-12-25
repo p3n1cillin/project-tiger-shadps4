@@ -118,5 +118,8 @@ int main() {
     }
     assert(std::abs(fired - static_cast<int>(elapsed / 0.5)) <= 1);
     ChangeOnFiringTick();
+    // a 1.5 s clip: the division by the rate gives the elapsed time modulo its duration
+    assert(std::fabs(std::remainder(
+               d1clock_clip(&g, &clk, 45, 30) / 30 - d1clock_at(&g, g.n, clk.tick), 1.5)) < 0.001);
     std::puts("d1_clock: PASS");
 }
