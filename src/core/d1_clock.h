@@ -8,6 +8,7 @@
 //
 // The game's clock struct: +0x08 tick length (f32 s), +0x0C tick count (s32).
 #pragma once
+#include <math.h>
 #include <stdint.h>
 
 // Rate changes held exactly: 4.5 h of four a second. Past that the oldest half loses every other
@@ -20,9 +21,9 @@
 
 // Every call (or tail jump) to D1_CLOCK_MUL or its thunk whose ticks end now: now - a stored tick,
 // the tick count itself, or a counter the game adds to as ticks pass. Left out: durations from
-// data, time remaining to a stored tick, differences of two stored ticks and phases (ticks modulo a
-// period). Also 0x15B9EE, elapsed, but used beside the unconverted difference of two stored ticks
-// at 0x15B9CE: both or neither.
+// data, time remaining to a stored tick and differences of two stored ticks; the phases (ticks
+// modulo a period) have their own sites below. Also 0x15B9EE, elapsed, but used beside the
+// unconverted difference of two stored ticks at 0x15B9CE: both or neither.
 static const uint32_t k_d1clock_since[] = {
     0x14986C, 0x14A1E2, 0x156F16, 0x156F92, 0x159514, 0x1595D4, 0x159694, 0x159754, 0x15BEDD,
     0x15BFAD, 0x15C07D, 0x15DB9F, 0x15E72B, 0x15E820, 0x19AD26, 0x1A06AB, 0x1A37A5, 0x1A3FA0,
@@ -43,6 +44,21 @@ static const struct {
     {0x434C88, 8, {0xC5, 0xFA, 0x10, 0x8D, 0x00, 0xFF, 0xFF, 0xFF}}, // vmovss xmm1, [rbp-0x100]
     {0x46CDD4, 5, {0xC5, 0xFA, 0x10, 0x4D, 0xCC}},                   // vmovss xmm1, [rbp-0x34]
 };
+// Phases: (ticks modulo period x rate) x tick length, which a new tick length moves.
+// The tail call of 0x239230, the sky and light clock (8 h day, 23 callers): xmm0 = ticks.
+#define D1_CLOCK_DAY_JMP 0x23925Bu
+#define D1_CLOCK_DAY 28800.0
+// The frame's global record (0x82F460): the 8 h, 420 s and 1 s phases go to [rbx+0x0C], +0x10 and,
+// here, +0x14 from xmm0.
+#define D1_CLOCK_FRAME_SITE 0x82F514u
+// vmovss [rbx+0x14], xmm0
+static const uint8_t k_d1clock_frame_code[5] = {0xC5, 0xFA, 0x11, 0x43, 0x14};
+// An effect's saw (0x3D1E50) since its start tick: rax = ticks since, [rbx+0x48] = period s.
+#define D1_CLOCK_SAW_SITE 0x3D1EA7u // cdq; idiv r12d; vcvtsi2ss xmm0, xmm0, edx
+static const uint8_t k_d1clock_saw_code[8] = {0x99, 0x41, 0xF7, 0xFC, 0xC5, 0xFA, 0x2A, 0xC2};
+// A periodic trigger (0x3D01D0), fires at remainder 0: rbx = ticks since, [r14+0x48] = period s.
+#define D1_CLOCK_TRIGGER_SITE 0x3D0A6Du // mov eax, ebx; cdq; idiv ecx
+static const uint8_t k_d1clock_trigger_code[5] = {0x89, 0xD8, 0x99, 0xF7, 0xF9};
 
 typedef struct {
     int32_t tick;
@@ -194,4 +210,42 @@ static inline int d1clock_span(const D1Clock* c, int32_t from, int32_t to, doubl
             *sec = d1clock_at(c, n, to) - d1clock_at(c, n, from);
     } while (d1clock_read_retry(c, s));
     return crosses;
+}
+
+// The clock's time modulo `period` seconds; `own`, the game's value, without a rate change.
+static inline float d1clock_phase(const D1Clock* c, const volatile void* clk, double period,
+                                  float own) {
+    float r;
+    uint32_t s;
+    do {
+        s = d1clock_read_begin(c);
+        uint32_t n = c->n <= D1_CLOCK_SEGS ? c->n : 0;
+        r = n ? (float)fmod(d1clock_at(c, n, d1clock_tick(clk)), period) : own;
+    } while (d1clock_read_retry(c, s));
+    return r;
+}
+
+// Ticks since a start, for the game's (since % (period x rate)): across a rate change, the count
+// whose remainder is where the elapsed seconds are in the period.
+static inline int32_t d1clock_saw(const D1Clock* c, const volatile void* clk, int32_t since,
+                                  float period) {
+    const int32_t t = d1clock_tick(clk);
+    double sec;
+    if (!(period > 0) || !d1clock_span(c, t - since, t, &sec)) {
+        return since;
+    }
+    return (int32_t)lround(fmod(sec, period) / d1clock_period(clk));
+}
+
+// The same for code that fires at remainder 0: across a rate change, 0 on the one tick that passes
+// each whole period, else 1.
+static inline int32_t d1clock_trigger(const D1Clock* c, const volatile void* clk, int32_t since,
+                                      float period) {
+    const int32_t t = d1clock_tick(clk);
+    double sec, before;
+    if (!(period > 0) || since <= 0 || !d1clock_span(c, t - since, t, &sec) ||
+        !d1clock_span(c, t - since, t - 1, &before)) {
+        return since;
+    }
+    return floor(sec / period) == floor(before / period);
 }

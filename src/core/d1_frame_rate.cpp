@@ -1043,6 +1043,47 @@ void PS4_SYSV_ABI RoundTicksSince(D1DetourRegisters* regs, u64) {
     regs->rdi = static_cast<u32>(std::lround(TicksNow(ticks)));
 }
 
+// The phases of d1_clock.h. The day one is turned back into ticks: the tail call multiplies.
+void PS4_SYSV_ABI DayPhase(D1DetourRegisters* regs, u64) {
+    const auto* clock = reinterpret_cast<const void*>(EngineClock());
+    if (clock == nullptr) {
+        return;
+    }
+    float* ticks = SavedXmm(regs, 0);
+    const float period = d1clock_period(clock);
+    const float own = *ticks * period;
+    const float phase = d1clock_phase(&g_clock, clock, D1_CLOCK_DAY, own);
+    if (phase != own && period > 0.0f) {
+        *ticks = phase / period;
+    }
+}
+
+void PS4_SYSV_ABI FramePhases(D1DetourRegisters* regs, u64) {
+    const auto* clock = reinterpret_cast<const void*>(EngineClock());
+    if (clock == nullptr) {
+        return;
+    }
+    auto* record = reinterpret_cast<float*>(regs->rbx);
+    record[3] = d1clock_phase(&g_clock, clock, D1_CLOCK_DAY, record[3]);
+    record[4] = d1clock_phase(&g_clock, clock, 420.0, record[4]);
+    float* second = SavedXmm(regs, 0);
+    *second = d1clock_phase(&g_clock, clock, 1.0, *second);
+}
+
+void PS4_SYSV_ABI EffectSaw(D1DetourRegisters* regs, u64) {
+    if (const auto* clock = reinterpret_cast<const void*>(EngineClock()); clock != nullptr) {
+        regs->rax = static_cast<u32>(d1clock_saw(&g_clock, clock, static_cast<s32>(regs->rax),
+                                                 Read<float>(regs->rbx + 0x48)));
+    }
+}
+
+void PS4_SYSV_ABI PeriodicTrigger(D1DetourRegisters* regs, u64) {
+    if (const auto* clock = reinterpret_cast<const void*>(EngineClock()); clock != nullptr) {
+        regs->rbx = static_cast<u32>(d1clock_trigger(&g_clock, clock, static_cast<s32>(regs->rbx),
+                                                     Read<float>(regs->r14 + 0x48)));
+    }
+}
+
 // The target of the call or jmp rel32 at an eboot address, or 0.
 u64 BranchTarget(u64 vaddr) {
     const uintptr_t at = MemoryPatcher::g_eboot_address + vaddr;
@@ -1071,7 +1112,11 @@ void InstallClockContinuity() {
               same(ClockSeconds, ClockSecondsSpan.data(), ClockSecondsSpan.size()) &&
               same(WorldElapsed, WorldElapsedSpan.data(), WorldElapsedSpan.size()) &&
               BranchTarget(D1_CLOCK_MUL_THUNK) == D1_CLOCK_MUL &&
-              BranchTarget(D1_CLOCK_ROUND_SITE) == D1_CLOCK_ROUND;
+              BranchTarget(D1_CLOCK_ROUND_SITE) == D1_CLOCK_ROUND &&
+              BranchTarget(D1_CLOCK_DAY_JMP) == D1_CLOCK_MUL_THUNK &&
+              same(D1_CLOCK_FRAME_SITE, k_d1clock_frame_code, sizeof(k_d1clock_frame_code)) &&
+              same(D1_CLOCK_SAW_SITE, k_d1clock_saw_code, sizeof(k_d1clock_saw_code)) &&
+              same(D1_CLOCK_TRIGGER_SITE, k_d1clock_trigger_code, sizeof(k_d1clock_trigger_code));
     for (const u32 site : k_d1clock_since) {
         const u64 to = ok ? BranchTarget(site) : 0;
         ok = to == D1_CLOCK_MUL || to == D1_CLOCK_MUL_THUNK;
@@ -1087,7 +1132,11 @@ void InstallClockContinuity() {
          InstallD1Detour(ClockSetTick, ClockSetTickSpan, RestartClock) &&
          InstallD1Detour(ClockSeconds, ClockSecondsSpan, GameSeconds, true) &&
          InstallD1Detour(WorldElapsed, WorldElapsedSpan, WorldPeriods) &&
-         DetourBranch(D1_CLOCK_ROUND_SITE, RoundTicksSince);
+         DetourBranch(D1_CLOCK_ROUND_SITE, RoundTicksSince) &&
+         DetourBranch(D1_CLOCK_DAY_JMP, DayPhase) &&
+         InstallD1Detour(D1_CLOCK_FRAME_SITE, k_d1clock_frame_code, FramePhases) &&
+         InstallD1Detour(D1_CLOCK_SAW_SITE, k_d1clock_saw_code, EffectSaw) &&
+         InstallD1Detour(D1_CLOCK_TRIGGER_SITE, k_d1clock_trigger_code, PeriodicTrigger);
     for (const u32 site : k_d1clock_since) {
         ok = ok && DetourBranch(site, TicksSince);
     }
