@@ -140,5 +140,5 @@ SPDX-License-Identifier = "MIT"
 [[annotations]]
 path = ["d1/README.md", "d1/config.d1.json", "d1/Build-D1ShadPS4.cmd", "d1/PC-CONTROLS.md", "d1/PLAYTRACE.md", "d1/Run-D1Tests.cmd", "d1/pgo/windows.profdata"]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 D1 Reimagined contributors"
+SPDX-FileCopyrightText = "2026 Project Tiger contributors"
 SPDX-License-Identifier = "GPL-2.0-or-later"

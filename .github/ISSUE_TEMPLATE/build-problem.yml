@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2026 D1 Reimagined
+# SPDX-FileCopyrightText: Copyright 2026 Project Tiger contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 name: Build or run problem (D1 build)
 description: The d1 branch fails to build or behaves differently from upstream shadPS4.

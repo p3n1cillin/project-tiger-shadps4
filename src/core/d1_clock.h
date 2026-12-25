@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 d1reimagined contributors
+// SPDX-FileCopyrightText: Copyright 2026 Project Tiger contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The engine clock across live frame-rate changes (56578, #1744). The game's elapsed time is ticks
 // x the current tick length, so a rate change rescales the past: time of day moves and running
