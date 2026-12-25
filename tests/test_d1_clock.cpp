@@ -35,6 +35,38 @@ static float Phase(float period) {
     return d1clock_phase(&g, &clk, period, GamePhase(period));
 }
 
+// The rate changes on the tick a trigger has just fired on: the next firing is one period later.
+static void ChangeOnFiringTick() {
+    for (const float p : {0.1f, 0.5f, 1.0f, 5.0f, 7.0f}) {
+        for (const uint32_t a : {30u, 60u, 120u}) {
+            for (const uint32_t b : {30u, 49u, 60u, 120u, 144u, 240u}) {
+                if (a == b) {
+                    continue; // no change: the game's own rule
+                }
+                const auto n = static_cast<int32_t>(std::lroundf(p * static_cast<float>(a)));
+                const auto period =
+                    static_cast<int32_t>(std::ceil(static_cast<double>(p) * b - 1e-3));
+                for (int32_t k = 1; k <= 400; ++k) {
+                    const int32_t from = k % 7;
+                    d1clock_write_begin(&g);
+                    d1clock_restart(&g);
+                    d1clock_write_end(&g);
+                    clk = {1, a, 1.0f / static_cast<float>(a), from + k * n};
+                    SetRate(b);
+                    int32_t first = 0;
+                    for (int32_t s = 1; s <= period && first == 0; ++s) {
+                        ++clk.tick;
+                        if (d1clock_trigger(&g, clk.tick - from, from, clk.tick, p, 0) == 0) {
+                            first = s;
+                        }
+                    }
+                    assert(first == period);
+                }
+            }
+        }
+    }
+}
+
 int main() {
     clk = {1, 60, 1.0f / 60, 1727993}; // 0.1 s short of 8 h
     const float periods[] = {28800, 420, 1};
@@ -61,7 +93,8 @@ int main() {
 
     // a saw and a trigger started now: the trigger once per 0.5 s over the changes
     const int32_t from = clk.tick;
-    assert(d1clock_saw(&g, &clk, 77, 0.5f) == 77 && d1clock_trigger(&g, &clk, 77, 0.5f) == 77);
+    assert(d1clock_saw(&g, &clk, 77, 0.5f) == 77);
+    assert(d1clock_trigger(&g, 77, from - 77, from, 0.5f, 0) == 77);
     double elapsed = 0;
     int fired = 0;
     const uint32_t rates[] = {49, 60, 30, 144};
@@ -80,9 +113,10 @@ int main() {
             } else {
                 assert(saw == since);
             }
-            fired += (crossed ? d1clock_trigger(&g, &clk, since, 0.5f) : since) % n == 0;
+            fired += d1clock_trigger(&g, since, from, clk.tick, 0.5f, 0) % n == 0;
         }
     }
     assert(std::abs(fired - static_cast<int>(elapsed / 0.5)) <= 1);
+    ChangeOnFiringTick();
     std::puts("d1_clock: PASS");
 }

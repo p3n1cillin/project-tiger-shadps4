@@ -59,6 +59,31 @@ static const uint8_t k_d1clock_saw_code[8] = {0x99, 0x41, 0xF7, 0xFC, 0xC5, 0xFA
 // A periodic trigger (0x3D01D0), fires at remainder 0: rbx = ticks since, [r14+0x48] = period s.
 #define D1_CLOCK_TRIGGER_SITE 0x3D0A6Du // mov eax, ebx; cdq; idiv ecx
 static const uint8_t k_d1clock_trigger_code[5] = {0x89, 0xD8, 0x99, 0xF7, 0xF9};
+// More triggers at remainder 0 whose divisor is made again from the rate on each run: a new rate
+// moves their phase, so they fire twice or skip one. rax holds the tick at each.
+// Periodic effect emitters, catching up tick by tick: cdq; idiv ecx; test edx, edx. xmm0 = period x
+// rate.
+static const uint32_t k_d1clock_emit[] = {0x3EB586, 0x3EECF0, 0x3F0C6F};
+static const uint8_t k_d1clock_emit_code[5] = {0x99, 0xF7, 0xF9, 0x85, 0xD2};
+// The same, the period x rate at [rbp-0xE0].
+#define D1_CLOCK_EMIT_LOCAL 0x3EE5A2u // cdq; idiv dword [rbp-0xE4]
+static const uint8_t k_d1clock_emit_local_code[7] = {0x99, 0xF7, 0xBD, 0x1C, 0xFF, 0xFF, 0xFF};
+// 0x651940, [r12+0x3B0] = period s.
+#define D1_CLOCK_EVERY_SITE 0x6519D9u // cdq; idiv ebx; mov bl, 1
+static const uint8_t k_d1clock_every_code[5] = {0x99, 0xF7, 0xFB, 0xB3, 0x01};
+// 0x907D40, one player after another, each every 5 s: rax = tick + the player's share of 5 s.
+#define D1_CLOCK_STAGGER_SITE 0x907E31u // cdq; idiv ecx; test edx, edx
+#define D1_CLOCK_STAGGER_PERIOD 5.0
+// Every other division of the tick, or by a count made from seconds, is left alone:
+//   fixed count from data or stored at the start, so nothing moves: 0x6B65CA 0x6B6867 0x6B6AD7
+//     0x6B7544 0x6B770E (n = the lifetime in ticks, kept in the record), 0x6B86BD 0x6B8721,
+//     0x523DB5 (an animation's frame count; what 0x23FCB0 divides it by is not established)
+//   a ring slot, tick modulo the history length: 0x614A08
+//   its own count of runs, not shown to be ticks: 0x4465B4
+//   a drawn frame count, only while byte 0x2709848 is set (no writer found): 0x82F522
+//   not the clock's tick: 0x591C12 (ticks to whole seconds), 0x5946A7 (present pacer, us),
+//     0x630BC8 (frames from data), 0x0CB03E (a measured duration)
+// Constant divisors and masks are fixed tick counts, continuous in ticks.
 
 typedef struct {
     int32_t tick;
@@ -237,15 +262,21 @@ static inline int32_t d1clock_saw(const D1Clock* c, const volatile void* clk, in
     return (int32_t)lround(fmod(sec, period) / d1clock_period(clk));
 }
 
-// The same for code that fires at remainder 0: across a rate change, 0 on the one tick that passes
-// each whole period, else 1.
-static inline int32_t d1clock_trigger(const D1Clock* c, const volatile void* clk, int32_t since,
-                                      float period) {
-    const int32_t t = d1clock_tick(clk);
+// Whole periods in sec. The tolerance keeps a tick that lies on a boundary on its upper side
+// through rounding (of the sum, and of a float period), so the next tick doesn't pass it again.
+static inline double d1clock_periods(double sec, double period) {
+    return floor(sec / period * (1 + 1e-7) + 1e-6);
+}
+
+// For code that fires when the game's dividend `own` leaves remainder 0, counting from tick `from`
+// to tick `at`: across a rate change, 0 on the one tick that passes each whole period of elapsed
+// time (plus `offset` s), else 1. Without one, `own`.
+static inline int32_t d1clock_trigger(const D1Clock* c, int32_t own, int32_t from, int32_t at,
+                                      double period, double offset) {
     double sec, before;
-    if (!(period > 0) || since <= 0 || !d1clock_span(c, t - since, t, &sec) ||
-        !d1clock_span(c, t - since, t - 1, &before)) {
-        return since;
+    if (!(period > 0) || at <= from || !d1clock_span(c, from, at, &sec) ||
+        !d1clock_span(c, from, at - 1, &before)) {
+        return own;
     }
-    return floor(sec / period) == floor(before / period);
+    return d1clock_periods(sec + offset, period) == d1clock_periods(before + offset, period);
 }
