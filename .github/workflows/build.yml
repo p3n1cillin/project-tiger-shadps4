@@ -202,7 +202,7 @@ jobs:
   macos-sdl:
     # d1: manual runs, and every push to d1 in this repository so d1-latest carries a macOS build too.
     if: github.event_name == 'workflow_dispatch' || (github.repository == 'p3n1cillin/project-tiger-shadps4' && github.ref == 'refs/heads/d1' && github.event_name == 'push')
-    runs-on: macos-26
+    runs-on: macos-15-intel
     needs: get-info
     steps:
     - uses: actions/checkout@v6
