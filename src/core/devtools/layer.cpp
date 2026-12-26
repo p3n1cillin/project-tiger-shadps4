@@ -9,6 +9,7 @@
 #include "SDL3/SDL_log.h"
 #include "common/singleton.h"
 #include "common/types.h"
+#include "core/d1_controls.h"
 #include "core/d1_qol.h"
 #include "core/d1_video.h"
 #include "core/debug_state.h"
@@ -405,7 +406,9 @@ void L::Draw() {
     }
 
     if (IsKeyPressed(ImGuiKey_F10, false)) {
-        if (io.KeyCtrl) {
+        // D1: while F10 is the D1 panel's key, Ctrl+F10 (Ctrl is crouch) opens that alone
+        if (io.KeyCtrl &&
+            !(::Core::D1Video::IsEnabled() && ::Core::D1Controls::PanelKey() == SDLK_F10)) {
             DebugState.IsShowingDebugMenuBar() ^= true;
         }
         visibility_toggled = true;

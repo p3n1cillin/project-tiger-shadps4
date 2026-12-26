@@ -69,12 +69,32 @@ bindings reload at once. The page rewrites the single-key lines of its actions a
 leaves every other line (controller, deadzones, chords) as written. "Restore default keys" writes
 the built-in layout back.
 
+Its "Shortcuts" group rebinds the emulator's own keys the same way (right-click unmaps one; the
+panel's key can only be changed). The same lines can be written by hand in `d1-pc.ini` or
+`global.ini`; a line in `d1-pc.ini` wins, and a missing line means the default:
+
+```ini
+hotkey_d1_panel = f10                  # open or close the panel; never without a key
+hotkey_d1_teleport = f1                # Teleport forward, only with D1_TELEPORT=1
+hotkey_fullscreen = f11
+hotkey_capture_frame = f12             # screenshot
+hotkey_toggle_mouse_to_joystick = f7   # free the mouse
+hotkey_reload_inputs = f8
+```
+
+Key names may be typed in any case; a line that does not parse is ignored. The panel and teleport
+keys do nothing with Alt or Windows held, or while a text box has the keyboard. With a shared
+`default.ini` (no PC layout, unified input config) the Shortcuts group is not shown.
+`hotkey_d1_panel` and `hotkey_d1_teleport` take one keyboard key (not Esc); `unmapped` removes a key.
+Every other `hotkey_*` line can stand in `d1-pc.ini` too. Ctrl+F10 (debug menu, if the panel is not on F10), Ctrl+Alt+F9 (frame
+dump), Esc and the mouse buttons are fixed.
+
 Leave the mouse buttons and Esc out of that file: the D1 mouse layer handles them, so that they
 confirm and go back in menus and fire and aim in play. The emulator's own hotkeys are in
 `user/input_config/global.ini` (F2-F12, Delete, keypad +/-), and the layout leaves them free. F4
 removes the virtual user, which signs the player out, so don't bind it to a game action.
-The test-only teleport (`D1_TELEPORT=1`, F10 > Testing) uses F1, which the emulator leaves free; it
-used F7 before, which is upstream's mouse-to-joystick toggle, so re-locking the mouse also teleported.
+The test-only teleport (`D1_TELEPORT=1`, F10 > Tester) uses F1 unless rebound. While it is on, its
+key does nothing else; while it is off, the key goes to the game as bound.
 
 ## Mouse look
 
