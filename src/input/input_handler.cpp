@@ -10,6 +10,7 @@
 #include <list>
 #include <map>
 #include <ranges>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -25,6 +26,7 @@
 #include "common/io_file.h"
 #include "common/path_util.h"
 #include "common/singleton.h"
+#include "core/d1_hotkeys.h"
 #include "core/devtools/layer.h"
 #include "core/emulator_settings.h"
 #include "core/emulator_state.h"
@@ -412,6 +414,12 @@ void ParseInputConfig(const std::string game_id = "") {
 
     int lineCount = 0;
 
+    // D1: a hotkey line in the game's own file (d1-pc.ini) wins over global.ini's
+    const bool d1_game = Core::IsDestiny1Serial(game_id);
+    bool d1_game_file = false;
+    std::set<u32> d1_game_hotkeys;
+    Core::D1Hotkeys::Lines d1_hotkey_lines;
+
     std::ifstream config_stream(config_file);
     std::ifstream global_config_stream(global_config_file);
     std::string line = "";
@@ -473,6 +481,16 @@ void ParseInputConfig(const std::string game_id = "") {
         }
 
         std::size_t comma_pos = input_string.find(',');
+
+        // D1: noted for the F10 panel and its own two keys, which D1Video reads from the events
+        if (d1_game && output_string.starts_with("hotkey_")) {
+            input_string = Core::D1Hotkeys::Record(
+                d1_hotkey_lines, output_string, input_string,
+                [](std::string value) { return !GetBindingFromString(value).IsEmpty(); });
+        }
+        if (output_string.starts_with("hotkey_d1_")) {
+            return;
+        }
 
         // todo make override_controller_color and analog_deadzone be controller specific
         // instead of global
@@ -602,6 +620,11 @@ void ParseInputConfig(const std::string game_id = "") {
                 &*std::ranges::find(output_arrays[std::clamp(output_gamepad_id - 1, 0, 3)].data,
                                     ControllerOutput(button_it->second)));
         } else if (hotkey_it != string_to_hotkey_map.end()) {
+            if (d1_game && d1_game_file && d1_game_hotkeys.insert(hotkey_it->second).second) {
+                std::erase_if(connections, [&](const BindingConnection& c) {
+                    return c.output->button == hotkey_it->second;
+                });
+            }
             connection = BindingConnection(
                 binding,
                 &*std::ranges::find(output_arrays[std::clamp(output_gamepad_id - 1, 0, 3)].data,
@@ -638,10 +661,12 @@ void ParseInputConfig(const std::string game_id = "") {
         ProcessLine();
     }
     lineCount = 0;
+    d1_game_file = true;
     while (std::getline(config_stream, line)) {
         ProcessLine();
     }
     config_stream.close();
+    Core::D1Hotkeys::Set(std::move(d1_hotkey_lines));
     std::sort(connections.begin(), connections.end());
     for (auto& c : connections) {
         LOG_DEBUG(Input, "Binding: {} : {}", c.output->ToString(), c.binding.ToString());
