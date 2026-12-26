@@ -202,7 +202,7 @@ jobs:
   macos-sdl:
     # d1: manual runs, and every push to d1 in this repository so d1-latest carries a macOS build too.
     if: github.event_name == 'workflow_dispatch' || (github.repository == 'p3n1cillin/project-tiger-shadps4' && github.ref == 'refs/heads/d1' && github.event_name == 'push')
-    runs-on: macos-15-intel
+    runs-on: macos-15
     needs: get-info
     steps:
     - uses: actions/checkout@v6
@@ -214,30 +214,7 @@ jobs:
       with:
         xcode-version: latest
 
-    # The Vulkan driver needs LLVM, which takes hours to compile on a Mac without a ready-made package. While its
-    # source is the one d1-latest was built from, that release's files are used instead.
-    - name: Reuse the Vulkan driver of d1-latest
-      id: driver
-      env:
-        GH_TOKEN: ${{ github.token }}
-        GH_REPO: ${{ github.repository }}
-      run: |
-        same=true
-        old=$(gh release view d1-latest --json targetCommitish -q .targetCommitish) || same=false
-        for f in externals/mesa-kosmickrisp externals/vulkan-loader externals/CMakeLists.txt; do
-          [ "$same" = true ] || break
-          [ "$(gh api "repos/$GH_REPO/contents/$f?ref=$old" -q .sha)" = "$(git rev-parse "HEAD:$f")" ] || same=false
-        done
-        if [ "$same" = true ]; then
-          mkdir driver
-          gh release download d1-latest -p shadps4-d1-macos.zip -p SHA256SUMS.txt -D driver
-          (cd driver && grep shadps4-d1-macos.zip SHA256SUMS.txt | shasum -a 256 -c - &&
-            unzip -j shadps4-d1-macos.zip libvulkan.dylib libvulkan_kosmickrisp.dylib kosmickrisp_mesa_icd.json) || same=false
-        fi
-        echo "same=$same" | tee -a "$GITHUB_OUTPUT"
-
     - name: Install Build Dependencies
-      if: steps.driver.outputs.same != 'true'
       run: |
         brew install cmake meson pkg-config llvm spirv-tools spirv-llvm-translator
         pip3 install --break-system-packages mako packaging pyyaml
@@ -257,7 +234,7 @@ jobs:
       run: sysctl hw machdep.cpu
 
     - name: Configure CMake
-      run: cmake --fresh -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache ${{ steps.driver.outputs.same == 'true' && '-DENABLE_SYSTEM_VULKAN=ON -DCMAKE_BUILD_RPATH=@executable_path' || '' }}
+      run: cmake --fresh -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
     - name: Build
       run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel $(sysctl -n hw.ncpu)
@@ -266,9 +243,9 @@ jobs:
       run: |
         mkdir upload
         mv ${{github.workspace}}/build/shadps4 upload
-        from=${{ steps.driver.outputs.same == 'true' && 'driver' || 'build' }}
-        mv $from/libvulkan.dylib $from/libvulkan_kosmickrisp.dylib $from/kosmickrisp_mesa_icd.json upload
-        otool -l upload/shadps4 | grep -A2 LC_RPATH | grep -q "@executable_path"
+        mv ${{github.workspace}}/build/libvulkan.dylib upload
+        mv ${{github.workspace}}/build/libvulkan_kosmickrisp.dylib upload
+        mv ${{github.workspace}}/build/kosmickrisp_mesa_icd.json upload
     - uses: actions/upload-artifact@v7
       with:
         name: shadps4-macos-sdl-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
