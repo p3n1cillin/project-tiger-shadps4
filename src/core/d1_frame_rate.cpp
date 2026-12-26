@@ -1043,6 +1043,73 @@ void PS4_SYSV_ABI RoundTicksSince(D1DetourRegisters* regs, u64) {
     regs->rdi = static_cast<u32>(std::lround(TicksNow(ticks)));
 }
 
+// The phases of d1_clock.h. The day one is turned back into ticks: the tail call multiplies.
+void PS4_SYSV_ABI DayPhase(D1DetourRegisters* regs, u64) {
+    const auto* clock = reinterpret_cast<const void*>(EngineClock());
+    if (clock == nullptr) {
+        return;
+    }
+    float* ticks = SavedXmm(regs, 0);
+    const float period = d1clock_period(clock);
+    const float own = *ticks * period;
+    const float phase = d1clock_phase(&g_clock, clock, D1_CLOCK_DAY, own);
+    if (phase != own && period > 0.0f) {
+        *ticks = phase / period;
+    }
+}
+
+void PS4_SYSV_ABI FramePhases(D1DetourRegisters* regs, u64) {
+    const auto* clock = reinterpret_cast<const void*>(EngineClock());
+    if (clock == nullptr) {
+        return;
+    }
+    auto* record = reinterpret_cast<float*>(regs->rbx);
+    record[3] = d1clock_phase(&g_clock, clock, D1_CLOCK_DAY, record[3]);
+    record[4] = d1clock_phase(&g_clock, clock, 420.0, record[4]);
+    float* second = SavedXmm(regs, 0);
+    *second = d1clock_phase(&g_clock, clock, 1.0, *second);
+}
+
+void PS4_SYSV_ABI EffectSaw(D1DetourRegisters* regs, u64) {
+    if (const auto* clock = reinterpret_cast<const void*>(EngineClock()); clock != nullptr) {
+        regs->rax = static_cast<u32>(d1clock_saw(&g_clock, clock, static_cast<s32>(regs->rax),
+                                                 Read<float>(regs->rbx + 0x48)));
+    }
+}
+
+// Triggers at remainder 0. At all but the first and last, the dividend (rax) is the tick.
+void PS4_SYSV_ABI PeriodicTrigger(D1DetourRegisters* regs, u64 site) {
+    const auto* clock = reinterpret_cast<const void*>(EngineClock());
+    if (clock == nullptr) {
+        return;
+    }
+    const s32 tick = d1clock_tick(clock);
+    const double dt = d1clock_period(clock);
+    if (site == D1_CLOCK_TRIGGER_SITE) {
+        const auto since = static_cast<s32>(regs->rbx);
+        regs->rbx = static_cast<u32>(
+            d1clock_trigger(&g_clock, since, tick - since, tick, Read<float>(regs->r14 + 0x48), 0));
+        return;
+    }
+    const auto own = static_cast<s32>(regs->rax);
+    if (site == D1_CLOCK_STAGGER_SITE) {
+        regs->rax = static_cast<u32>(
+            d1clock_trigger(&g_clock, own, 0, tick, D1_CLOCK_STAGGER_PERIOD, (own - tick) * dt));
+        return;
+    }
+    const double period = site == D1_CLOCK_EVERY_SITE   ? Read<float>(regs->r12 + 0x3B0)
+                          : site == D1_CLOCK_EMIT_LOCAL ? Read<float>(regs->r12 + regs->r13 + 0x60)
+                                                        : *SavedXmm(regs, 0) * dt;
+    regs->rax = static_cast<u32>(d1clock_trigger(&g_clock, own, 0, own, period, 0));
+}
+
+void PS4_SYSV_ABI ClipPhase(D1DetourRegisters* regs, u64) {
+    if (const auto* clock = reinterpret_cast<const void*>(EngineClock()); clock != nullptr) {
+        SavedXmm(regs, 1)[0] =
+            d1clock_clip(&g_clock, clock, Read<s32>(regs->rbp - 0x3C), SavedXmm(regs, 0)[0]);
+    }
+}
+
 // The target of the call or jmp rel32 at an eboot address, or 0.
 u64 BranchTarget(u64 vaddr) {
     const uintptr_t at = MemoryPatcher::g_eboot_address + vaddr;
@@ -1066,12 +1133,24 @@ void InstallClockContinuity() {
         return std::memcmp(reinterpret_cast<const void*>(MemoryPatcher::g_eboot_address + vaddr),
                            code, size) == 0;
     };
-    bool ok = same(ClockReset, ClockResetSpan.data(), ClockResetSpan.size()) &&
-              same(ClockSetTick, ClockSetTickSpan.data(), ClockSetTickSpan.size()) &&
-              same(ClockSeconds, ClockSecondsSpan.data(), ClockSecondsSpan.size()) &&
-              same(WorldElapsed, WorldElapsedSpan.data(), WorldElapsedSpan.size()) &&
-              BranchTarget(D1_CLOCK_MUL_THUNK) == D1_CLOCK_MUL &&
-              BranchTarget(D1_CLOCK_ROUND_SITE) == D1_CLOCK_ROUND;
+    bool ok =
+        same(ClockReset, ClockResetSpan.data(), ClockResetSpan.size()) &&
+        same(ClockSetTick, ClockSetTickSpan.data(), ClockSetTickSpan.size()) &&
+        same(ClockSeconds, ClockSecondsSpan.data(), ClockSecondsSpan.size()) &&
+        same(WorldElapsed, WorldElapsedSpan.data(), WorldElapsedSpan.size()) &&
+        BranchTarget(D1_CLOCK_MUL_THUNK) == D1_CLOCK_MUL &&
+        BranchTarget(D1_CLOCK_ROUND_SITE) == D1_CLOCK_ROUND &&
+        BranchTarget(D1_CLOCK_DAY_JMP) == D1_CLOCK_MUL_THUNK &&
+        same(D1_CLOCK_FRAME_SITE, k_d1clock_frame_code, sizeof(k_d1clock_frame_code)) &&
+        same(D1_CLOCK_SAW_SITE, k_d1clock_saw_code, sizeof(k_d1clock_saw_code)) &&
+        same(D1_CLOCK_TRIGGER_SITE, k_d1clock_trigger_code, sizeof(k_d1clock_trigger_code)) &&
+        same(D1_CLOCK_EMIT_LOCAL, k_d1clock_emit_local_code, sizeof(k_d1clock_emit_local_code)) &&
+        same(D1_CLOCK_EVERY_SITE, k_d1clock_every_code, sizeof(k_d1clock_every_code)) &&
+        same(D1_CLOCK_STAGGER_SITE, k_d1clock_emit_code, sizeof(k_d1clock_emit_code)) &&
+        same(D1_CLOCK_CLIP_SITE, k_d1clock_clip_code, sizeof(k_d1clock_clip_code));
+    for (const u32 site : k_d1clock_emit) {
+        ok = ok && same(site, k_d1clock_emit_code, sizeof(k_d1clock_emit_code));
+    }
     for (const u32 site : k_d1clock_since) {
         const u64 to = ok ? BranchTarget(site) : 0;
         ok = to == D1_CLOCK_MUL || to == D1_CLOCK_MUL_THUNK;
@@ -1087,7 +1166,18 @@ void InstallClockContinuity() {
          InstallD1Detour(ClockSetTick, ClockSetTickSpan, RestartClock) &&
          InstallD1Detour(ClockSeconds, ClockSecondsSpan, GameSeconds, true) &&
          InstallD1Detour(WorldElapsed, WorldElapsedSpan, WorldPeriods) &&
-         DetourBranch(D1_CLOCK_ROUND_SITE, RoundTicksSince);
+         DetourBranch(D1_CLOCK_ROUND_SITE, RoundTicksSince) &&
+         DetourBranch(D1_CLOCK_DAY_JMP, DayPhase) &&
+         InstallD1Detour(D1_CLOCK_FRAME_SITE, k_d1clock_frame_code, FramePhases) &&
+         InstallD1Detour(D1_CLOCK_SAW_SITE, k_d1clock_saw_code, EffectSaw) &&
+         InstallD1Detour(D1_CLOCK_TRIGGER_SITE, k_d1clock_trigger_code, PeriodicTrigger) &&
+         InstallD1Detour(D1_CLOCK_EMIT_LOCAL, k_d1clock_emit_local_code, PeriodicTrigger) &&
+         InstallD1Detour(D1_CLOCK_EVERY_SITE, k_d1clock_every_code, PeriodicTrigger) &&
+         InstallD1Detour(D1_CLOCK_STAGGER_SITE, k_d1clock_emit_code, PeriodicTrigger) &&
+         InstallD1Detour(D1_CLOCK_CLIP_SITE, k_d1clock_clip_code, ClipPhase);
+    for (const u32 site : k_d1clock_emit) {
+        ok = ok && InstallD1Detour(site, k_d1clock_emit_code, PeriodicTrigger);
+    }
     for (const u32 site : k_d1clock_since) {
         ok = ok && DetourBranch(site, TicksSince);
     }
