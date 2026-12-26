@@ -194,7 +194,7 @@ foreach(t ${TEST_TARGETS})
 endforeach()
 
 # The small tests of the D1 patches: a main() with assert(), no test framework.
-foreach(t audio_sync audio_tap draw_perf jump_timing mouse_look notice pc_layout tag_override tester
+foreach(t audio_sync audio_tap clock draw_perf jump_timing mouse_look notice pc_layout tag_override tester
           throw_timing video_config weapon_timing)
     add_executable(shadps4_d1_${t}_test test_d1_${t}.cpp)
     target_include_directories(shadps4_d1_${t}_test PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR})
